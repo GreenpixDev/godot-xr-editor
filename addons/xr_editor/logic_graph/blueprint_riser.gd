@@ -6,29 +6,42 @@ extends RefCounted
 ## on the upper collar, outputs on the lower, each with a two-sided flag of its name and, for a value set
 ## on the node, a block of the value on its end readable from every side. Execution ports are white
 ## flanges: on the top or bottom end, or on a collar like a pin when the neighbour is more beside than
-## above or below. Every part is a plain or shaded mesh or a flat label, for [XRECardMerge]; the icon is one
-## mesh of quads. A pin is a node of its own about the axis: laying the belt only turns it ([method pose]).
-## Sizes in meters, the mockup's (proposals of the requirements, item "Числа и источники").
+## above or below (Pipe route To neighbour). A block's kind gives its fitting (item 4): an event's tap,
+## Branch's tee, Sequence's and Switch's manifold, For Each's loop, Return's cap, Entry's flange; a pure
+## node is a sensor or an operator's die, or a square with legs (Pure shape). Every part is a plain or
+## shaded mesh or a flat label, for [XRECardMerge]; the icon is one mesh of quads. A pin is a node of its
+## own: laying a belt only turns it ([method pose]). Sizes in meters, the mockup's (proposals of the
+## requirements, "Числа и источники").
 
 ## The prism of a node with execution: width and depth, height with its collars.
 const WIDTH := 0.09
 const HEIGHT := 0.075
-## A pure node's sensor and an operator's die.
+## A pure node's sensor and an operator's die; a square with legs; a Value's block.
 const SENSOR := 0.06
 const SENSOR_BAND := 0.036
 const DIE := 0.05
+const SQUARE := 0.056
+const SQUARE_HEIGHT := 0.046
+const VALUE_NODE := Vector2(0.035, 0.03)
 ## The collars the pins stand on: height, and how much wider than the prism each side.
 const COLLAR := 0.014
 const COLLAR_WIDEN := 0.005
-## A pin: its stem's length and radius, the radius of the shape on its end.
+## A pin: its stem's length and radius, the radius of the shape on its end; every other leg longer by this.
 const LEG := 0.016
+const LEG_STEP := 0.022
 const STEM_RADIUS := 0.0022
 const SHAPE_RADIUS := 0.0085
-## An execution port: its pipe and flange.
+## An execution port: its pipe and flange; a fitting's pipes.
 const PIPE_RADIUS := 0.006
 const FLANGE_RADIUS := 0.012
 const FLANGE_DEPTH := 0.005
 const PIPE_STUB := 0.006
+const TEE_DROP := 0.022
+const TEE_ARM := 0.05
+const COMB_STEP := 0.05
+const COMB_LEG := 0.02
+## How far apart outputs on one end stand (Pipe route Ends).
+const END_STEP := 0.028
 ## A port's name flag and a value's block.
 const FLAG_HEIGHT := 0.016
 const FLAG_GAP := 0.003
@@ -37,9 +50,9 @@ const VALUE_GAP := 0.016
 const VALUE_MIN := 0.016
 const VALUE_PER_CHAR := 0.0075
 const VALUE_MAX := 0.06
-## Font sizes of the labels at [constant LABEL_PIXEL] m a pixel: the name (0.0125 m, down to 0.0095), a flag and a value.
-const LABEL_PIXEL := 0.0007
+## Font sizes of the labels at 0.0007 m a pixel: the name (0.0125 m, down to 0.0095), larger alone; a flag and a value.
 const NAME_SIZE := 18
+const NAME_ALONE := 21
 const NAME_LEAST := 14
 const FLAG_SIZE := 15
 const VALUE_SIZE := 15
@@ -53,11 +66,31 @@ const FLAG_TEXT := Color("e6eaf2")
 const VALUE_COLOR := Color("0d1119")
 const VALUE_TEXT := Color("eef1f6")
 const PIPE_COLOR := Color("eeeeee")
+const METAL := Color("cfd4de")
+const TRUE_COLOR := Color("7be5b3")
+const FALSE_COLOR := Color("e8879b")
 ## The prism's upright edges' width.
 const EDGE := 0.0014
 ## The text and the icon are drawn after the node's merged body, which writes depth: on a face turned
 ## away they are hidden by the faces in front, on a face turned to the head they are over its colour.
 const OVER_BODY := 0.05
+
+## Where a pin stands: on its belt at an angle; on the top or bottom end; fixed by its fitting; a leg.
+enum Mode { BELT, END, FITTING, LEG }
+
+
+## How the nodes are made, from the settings.
+class Options:
+	## Node heading (the card's): Member or Operation.
+	var heading := XREFeatureSettings.MEMBER
+	## Port shapes On: shapes by type; else balls.
+	var shapes := false
+	## Values not Window: a value's block on its pin.
+	var values := true
+	var names := XREFeatureSettings.ICON_AND_NAME
+	var pure := XREFeatureSettings.DIE_AND_SENSOR
+	var route := XREFeatureSettings.TO_NEIGHBOUR
+	var class_icon := Callable()
 
 
 ## A port's pin: its node about the node's axis and what is on it.
@@ -75,14 +108,17 @@ class Pin:
 	var exec := false
 	## Its key in [constant XREBlueprintGraph.VR_SPACES]'s pins: "in:<name>" or "out:<name>".
 	var key := ""
-	## On the top or bottom end, not on a collar (an execution port, To neighbour).
-	var at_end := false
+	var mode := Mode.BELT
+	## On its belt: its angle, and whether it is pinned there; may it go on an end (an execution port, To neighbour).
 	var angle := 0.0
 	var pinned := false
+	var may_end := false
+	## On an end: across it, for several outputs there.
+	var across := 0.0
+	## A fitting's or a leg's place in the node.
+	var place := Transform3D.IDENTITY
 	var shape_radius := SHAPE_RADIUS
 	var stem_length := LEG
-	## Where along the pin, from the collar, the port's point is.
-	var tip := 0.0
 
 
 ## What a Riser node is made of beyond the card's own parts.
@@ -97,32 +133,41 @@ class Parts:
 	var bottom := 0.0
 	var pure := false
 	var operator := false
+	## A square with legs, which faces the head when made.
+	var legs := false
 	## The node's full name, for the tip under the ray.
 	var name := ""
+	## Node names Name on aim: the names shown while the ray is on the node, and the icon hidden then.
+	var names: Array[Label3D] = []
+	## Every name on its faces, shown or not.
+	var faces: Array[Label3D] = []
+	var icon: MeshInstance3D
+	var aimed := false
 
 
 static var _meshes: Dictionary = {}
 
 
 ## Makes [param card]'s Riser node for [param block] of [param graph], whose ports are [param inputs] and
-## [param outputs]: its title as [param heading] says (Node heading), port shapes by type with
-## [param shapes] (Port shapes On; else balls), values on pins with [param values] (Values not Window),
-## [param class_icon] as the canvas's. Fills the card's ports, places, types, bounds and buttons' points.
-static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block: Dictionary, inputs: Array, outputs: Array,
-		heading: StringName, shapes: bool, values: bool, class_icon: Callable) -> Parts:
+## [param outputs], as [param options] say. Fills the card's ports, places, types, bounds and buttons' points.
+static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block: Dictionary, inputs: Array, outputs: Array, options: Options) -> Parts:
 	var parts := Parts.new()
 	var group := XREBlueprintIcons.group_of(block, inputs, outputs)
 	parts.pure = group == XREBlueprintIcons.Group.PURE
 	parts.operator = XREBlueprintGraph.is_operator(block)
-	var width := WIDTH if not parts.pure else DIE if parts.operator else SENSOR
-	var band := HEIGHT - 2.0 * COLLAR if not parts.pure else DIE if parts.operator else SENSOR_BAND
-	var height := band + 2.0 * COLLAR
-	parts.half = Vector2.ONE * (width * 0.5 + COLLAR_WIDEN)
+	parts.legs = parts.pure and options.pure == XREFeatureSettings.SQUARE_WITH_LEGS and block.get("kind") != "value"
+	var value: bool = block.get("kind") == "value"
+	var collared: bool = not parts.legs and not value
+	var size := size_of(block, inputs, outputs, options.pure)
+	var width := size.x
+	var height := size.y
+	var band := height - 2.0 * COLLAR if collared else height
+	parts.half = Vector2.ONE * (width * 0.5 + (COLLAR_WIDEN if collared else 0.0))
 	parts.top = height * 0.5
 	parts.bottom = -height * 0.5
-	parts.upper = band * 0.5 + COLLAR * 0.5
+	parts.upper = band * 0.5 + COLLAR * 0.5 if collared else height * 0.225
 	parts.lower = -parts.upper
-	card.width = width + 2.0 * COLLAR_WIDEN
+	card.width = parts.half.x * 2.0
 	card.height = height
 	card.bounds = AABB(Vector3(-parts.half.x, parts.bottom, -parts.half.y), Vector3(parts.half.x * 2.0, height, parts.half.y * 2.0))
 	var result := -1
@@ -131,81 +176,146 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 			result = int(spec[1])
 			break
 	var tint := XREBlueprintCanvas.type_color(result) if parts.pure and result >= 0 else Color.WHITE
-	var band_color := PURE_BAND if parts.pure else XREBlueprintIcons.HEADS[group]
+	var band_color := VALUE_COLOR if value else PURE_BAND if parts.pure else XREBlueprintIcons.HEADS[group]
 	card.mesh = XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width, band, width)), XREBlueprintCanvas.shared_material(band_color, true))
 	card.mesh.name = "Body"
 	card.node.add_child(card.mesh)
-	# The prism's upright edges: a light line, a pure node's in its result's colour.
-	# They are its frame, which a selection and the focus paint (D-072).
+	# The prism's upright edges: a light line, a pure node's in its result's colour. They are its frame,
+	# which a selection and the focus paint (D-072).
 	card.frame_material = XREBlueprintCanvas.shared_material(Color(tint, 0.9) if parts.pure else Color(1, 1, 1, EDGE_SEEN), true)
 	card.frame = XRERig.create_vr_mesh(_edges(width, band), card.frame_material)
 	card.frame.name = "Frame"
 	card.frame.set_meta(&"painted", true)
 	card.node.add_child(card.frame)
-	for sign: float in [1.0, -1.0]:
-		var collar := XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(parts.half.x * 2.0, COLLAR, parts.half.y * 2.0)), XREBlueprintCanvas.shared_material(COLLAR_COLOR, true))
-		collar.name = "Collar"
-		collar.position = Vector3(0, sign * parts.upper, 0)
-		card.node.add_child(collar)
-		var lid := XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(parts.half.x * 2.0 - 0.002, 0.0006, parts.half.y * 2.0 - 0.002)), XREBlueprintCanvas.shared_material(COLLAR_TOP, true))
-		lid.position = Vector3(0, sign * (parts.top + 0.0003), 0)
-		card.node.add_child(lid)
-	_add_faces(card, parts, block, width, band, heading, tint, class_icon)
-	_add_pins(card, parts, graph, block, inputs, outputs, shapes, values)
+	if collared:
+		for sign: float in [1.0, -1.0]:
+			var collar := _part(card.node, XREBlueprintCanvas.shared_box(Vector3(parts.half.x * 2.0, COLLAR, parts.half.y * 2.0)), COLLAR_COLOR, Vector3(0, sign * parts.upper, 0))
+			collar.name = "Collar"
+			_part(card.node, XREBlueprintCanvas.shared_box(Vector3(parts.half.x * 2.0 - 0.002, 0.0006, parts.half.y * 2.0 - 0.002)), COLLAR_TOP, Vector3(0, sign * (parts.top + 0.0003), 0))
+	if value:
+		var text := XREBlueprintTokens.text((block.get("params", {}) as Dictionary).get("value"), "value")
+		_add_value_faces(card.node, text, tint, width, band)
+	else:
+		_add_faces(card, parts, block, width, band, tint, options)
+	_add_fitting(card.node, parts, block)
+	_add_pins(card, parts, graph, block, inputs, outputs, options)
 	parts.name = XREBlueprintGraph.title(block)
-	# The plus and the trash over the node (as over a card), the plus left.
+	# The plus and the trash over the node (as over a card), the plus left; shown under the ray.
 	card.plus_point = Vector3(-0.022, parts.top + 0.03, 0)
 	card.trash_point = Vector3(0.022, parts.top + 0.03, 0)
 	card.face = 0.0
 	return parts
 
 
-## The height of [param block]'s node with its collars, from its ports [param inputs] and [param outputs]:
-## for a layout before the node is made.
-static func height_of(block: Dictionary, inputs: Array, outputs: Array) -> float:
-	if XREBlueprintIcons.group_of(block, inputs, outputs) != XREBlueprintIcons.Group.PURE: return HEIGHT
-	return (DIE if XREBlueprintGraph.is_operator(block) else SENSOR_BAND) + 2.0 * COLLAR
+## The width and the height with its collars of [param block]'s node, from its ports, with Pure shape [param pure].
+static func size_of(block: Dictionary, inputs: Array, outputs: Array, pure: StringName) -> Vector2:
+	if block.get("kind") == "value": return VALUE_NODE
+	if XREBlueprintIcons.group_of(block, inputs, outputs) != XREBlueprintIcons.Group.PURE: return Vector2(WIDTH, HEIGHT)
+	if pure == XREFeatureSettings.SQUARE_WITH_LEGS: return Vector2(SQUARE, SQUARE_HEIGHT)
+	if XREBlueprintGraph.is_operator(block): return Vector2(DIE, DIE + 2.0 * COLLAR)
+	return Vector2(SENSOR, SENSOR_BAND + 2.0 * COLLAR)
 
 
-## The name and icon on each of the four faces; a pure node's icon on its top too, its name in its result's colour.
-static func _add_faces(card: XREBlueprintCanvas.Card, parts: Parts, block: Dictionary, width: float, band: float, heading: StringName,
-		tint: Color, class_icon: Callable) -> void:
-	var text := title_of(block, heading)
-	var icon: Variant = XREBlueprintIcons.icon_of(block, class_icon)
+## The height of [param block]'s node with its collars, for a layout before the node is made.
+static func height_of(block: Dictionary, inputs: Array, outputs: Array, pure: StringName = XREFeatureSettings.DIE_AND_SENSOR) -> float:
+	return size_of(block, inputs, outputs, pure).y
+
+
+## The name and the icon on each of the four faces as Node names says; a sensor's icon on its top, its
+## name in its result's colour; a die's sign alone; a square with legs a sign or an icon over its name.
+static func _add_faces(card: XREBlueprintCanvas.Card, parts: Parts, block: Dictionary, width: float, band: float, tint: Color, options: Options) -> void:
+	var text := title_of(block, options.heading)
+	var icon: Variant = XREBlueprintIcons.icon_of(block, options.class_icon)
 	var texture: Texture2D = icon if icon is Texture2D else XREBlueprintIcons.texture(icon as StringName, XREBlueprintCanvas.ICON_PIXELS, false) if icon is StringName else null
-	var name_y := -band * 0.24
-	var icon_size := band * 0.36
-	var icon_y := band * 0.2
+	var icon_tint := tint if parts.pure and icon is StringName and not (icon as StringName) in XREBlueprintIcons.COLORED else Color.WHITE
+	var mode := options.names
 	if parts.operator:
-		# A die: its sign alone, large, in its result's colour.
 		text = XREBlueprintGraph.symbol(block)
-		texture = null
-		name_y = 0.0
-	elif parts.pure:
-		# A sensor: its icon on top, its name alone on the faces.
-		name_y = 0.0
-	var size := NAME_SIZE if not parts.operator else (30 if text.length() == 1 else 20)
-	var shown := fit(text, size, NAME_LEAST, width * 0.9)
+		var sign_size := 30 if text.length() == 1 else 20
+		_face_names(card, parts, text, sign_size, width, 0.0, tint, true)
+		return
+	if parts.pure and not parts.legs:
+		# A sensor: its icon on its top, its name alone on the faces.
+		_face_names(card, parts, text, NAME_SIZE, width, 0.0, tint, true)
+		if texture != null: parts.icon = _icons(card, [Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, parts.top + 0.0008, 0))], width * 0.6, icon_tint, texture)
+		return
+	if parts.legs:
+		_face_names(card, parts, text, NAME_SIZE, width, -band * 0.25, tint, true)
+		if texture != null: parts.icon = _icons(card, _faces(width, band * 0.15), band * 0.38, icon_tint, texture)
+		return
+	match mode:
+		XREFeatureSettings.ICON:
+			if texture != null: parts.icon = _icons(card, _faces(width, 0.0), minf(width * 0.6, band * 0.72), icon_tint, texture)
+		XREFeatureSettings.NAME:
+			_face_names(card, parts, text, NAME_ALONE, width, 0.0, Color.WHITE, true)
+			# The icon on the top, round the pipe: four of it.
+			if texture != null:
+				var tops: Array[Transform3D] = []
+				for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+					tops.append(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(corner.x * width * 0.26, parts.top + 0.0008, corner.y * width * 0.26)))
+				parts.icon = _icons(card, tops, width * 0.3, icon_tint, texture)
+		XREFeatureSettings.NAME_ON_AIM:
+			if texture != null: parts.icon = _icons(card, _faces(width, 0.0), minf(width * 0.6, band * 0.72), icon_tint, texture)
+			_face_names(card, parts, text, NAME_ALONE, width, 0.0, Color.WHITE, false)
+		_:
+			_face_names(card, parts, text, NAME_SIZE, width, -band * 0.24, Color.WHITE, true)
+			if texture != null: parts.icon = _icons(card, _faces(width, band * 0.2), band * 0.36, icon_tint, texture)
+
+
+## Shows a Name on aim node's name in place of its icon while the ray is on it ([param aimed]), or the icon
+## back; true if that changed. Its card is merged again by the caller.
+static func aim(parts: Parts, aimed: bool) -> bool:
+	if not parts.aimed or parts.names.is_empty() or parts.names[0].visible == aimed: return false
+	for name: Label3D in parts.names: name.visible = aimed
+	if parts.icon != null: parts.icon.visible = not aimed
+	return true
+
+
+## The places of a quad on each face, its middle [param height] over the band's.
+static func _faces(width: float, height: float) -> Array[Transform3D]:
+	var places: Array[Transform3D] = []
 	for face: int in 4:
 		var turn := Basis(Vector3.UP, face * PI * 0.5)
-		var name := _label(shown[0], int(shown[1]))
+		places.append(Transform3D(turn, turn * Vector3(0, height, width * 0.5 + 0.0006)))
+	return places
+
+
+## [param text] on all four faces at [param height], fitted to the face; shown now or only under the ray.
+static func _face_names(card: XREBlueprintCanvas.Card, parts: Parts, text: String, size: int, width: float, height: float, tint: Color, shown: bool) -> void:
+	var fitted := fit(text, size, NAME_LEAST, width * 0.9)
+	for face: int in 4:
+		var turn := Basis(Vector3.UP, face * PI * 0.5)
+		var name := _label(fitted[0], int(fitted[1]))
 		name.name = "Name"
-		name.modulate = tint if parts.pure else Color.WHITE
-		name.transform = Transform3D(turn, turn * Vector3(0, name_y, width * 0.5 + 0.0005))
+		name.modulate = tint
+		name.transform = Transform3D(turn, turn * Vector3(0, height, width * 0.5 + 0.0005))
+		name.visible = shown
 		card.node.add_child(name)
-	if texture == null: return
-	var quads: Array[Transform3D] = []
-	if parts.pure:
-		quads.append(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, parts.top + 0.0008, 0)))
-		icon_size = width * 0.6
-	else:
-		for face: int in 4:
-			var turn := Basis(Vector3.UP, face * PI * 0.5)
-			quads.append(Transform3D(turn, turn * Vector3(0, icon_y, width * 0.5 + 0.0006)))
-	var visual := XRERig.create_vr_mesh(_quads(quads, icon_size), XREBlueprintCanvas.shared_material(tint if parts.pure and icon is StringName and not (icon as StringName) in XREBlueprintIcons.COLORED else Color.WHITE, true, texture))
+		parts.faces.append(name)
+		if not shown:
+			parts.names.append(name)
+			parts.aimed = true
+
+
+## The icon at [param places], one mesh.
+static func _icons(card: XREBlueprintCanvas.Card, places: Array[Transform3D], size: float, tint: Color, texture: Texture2D) -> MeshInstance3D:
+	var visual := XRERig.create_vr_mesh(_quads(places, size), XREBlueprintCanvas.shared_material(tint, true, texture))
 	visual.name = "Icon"
 	visual.sorting_offset = OVER_BODY
 	card.node.add_child(visual)
+	return visual
+
+
+## A Value's block: its value on its four sides.
+static func _add_value_faces(node: Node3D, text: String, tint: Color, width: float, height: float) -> void:
+	var fitted := fit(text, VALUE_SIZE, 11, width * 0.9)
+	for face: int in 4:
+		var turn := Basis(Vector3.UP, face * PI * 0.5)
+		var label := _label(fitted[0], int(fitted[1]))
+		label.modulate = VALUE_TEXT
+		label.transform = Transform3D(turn, turn * Vector3(0, 0, width * 0.5 + 0.0005))
+		node.add_child(label)
+	_part(node, XREBlueprintCanvas.shared_box(Vector3(width + 0.0006, 0.0012, width + 0.0006)), tint, Vector3(0, height * 0.5, 0))
 
 
 ## The name a node's faces show: the verb and the member in Member (Node heading), else the operation.
@@ -230,22 +340,61 @@ static func fit(text: String, size: int, least: int, room: float) -> Array:
 	return [shown, at]
 
 
-## The pins of every port: inputs on the upper collar, outputs on the lower, laid at first as Belt ports
-## Fixed would, until the canvas lays the belts to the wires.
-static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlueprintGraph, block: Dictionary, inputs: Array, outputs: Array,
-		shapes: bool, values: bool) -> void:
+## The shape of a block's kind beyond its ports (item 4): an event's tap on its top, Entry's flange,
+## Return's cap, the pipes of Branch's tee and of Sequence's and Switch's manifold.
+static func _add_fitting(node: Node3D, parts: Parts, block: Dictionary) -> void:
+	match str(block.get("kind", "")):
+		"signal":
+			_part(node, _mesh(&"rod", 0.026), METAL, Vector3(0, parts.top + 0.013, 0))
+			_part(node, _mesh(&"bar", 0.04), METAL, Vector3(0, parts.top + 0.026, 0), Basis(Vector3.BACK, PI * 0.5))
+		"entry":
+			_part(node, _mesh(&"disc", 0.06), XREBlueprintIcons.HEADS[XREBlueprintIcons.Group.MINE], Vector3(0, parts.top + 0.004, 0))
+		"return":
+			_part(node, _mesh(&"disc", 0.028), METAL, Vector3(0, parts.bottom - 0.005, 0))
+		"branch":
+			_pipe(node, Vector3(0, parts.bottom, 0), Vector3(0, parts.bottom - TEE_DROP, 0))
+			_part(node, _mesh(&"knot", 0.011), METAL, Vector3(0, parts.bottom - TEE_DROP, 0))
+
+
+## A piece of [param mesh] in [param color] at [param point] of [param node].
+static func _part(node: Node3D, mesh: Mesh, color: Color, point: Vector3, turn: Basis = Basis.IDENTITY) -> MeshInstance3D:
+	var part := XRERig.create_vr_mesh(mesh, XREBlueprintCanvas.shared_material(color, true))
+	part.transform = Transform3D(turn, point)
+	node.add_child(part)
+	return part
+
+
+## A white pipe from [param from] to [param to] in [param node].
+static func _pipe(node: Node3D, from: Vector3, to: Vector3) -> void:
+	var along := to - from
+	var part := XRERig.create_vr_mesh(_mesh(&"pipe", LEG), XREBlueprintCanvas.wire_material(PIPE_COLOR))
+	var up := along.normalized()
+	var side := up.cross(Vector3.BACK) if absf(up.z) < 0.9 else up.cross(Vector3.RIGHT)
+	var basis := Basis(side.normalized(), up, side.normalized().cross(up)) * Basis.from_scale(Vector3(1, along.length() / LEG, 1))
+	part.transform = Transform3D(basis, from + along * 0.5)
+	node.add_child(part)
+
+
+## The pins of every port, each where its node's kind, Pipe route and Pure shape put it.
+static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlueprintGraph, block: Dictionary, inputs: Array, outputs: Array, options: Options) -> void:
 	card.inputs.resize(inputs.size())
 	card.outputs.resize(outputs.size())
 	card.input_types.resize(inputs.size())
 	card.output_types.resize(outputs.size())
 	card.ports.resize(inputs.size() + outputs.size())
 	card.directions.resize(inputs.size() + outputs.size())
+	var kind := str(block.get("kind", ""))
 	var wired: Dictionary[int, bool] = {}
 	for edge: Dictionary in graph.edges:
 		if edge["to"] == block["id"]: wired[int(edge["to_port"])] = true
-	var tokens := XREBlueprintTokens.port_keys(graph, block) if values else ([] as Array[String])
+	var tokens := XREBlueprintTokens.port_keys(graph, block) if options.values else ([] as Array[String])
 	var params: Dictionary = block.get("params", {})
 	var pinned := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary
+	var exec_outs: Array[int] = []
+	for index: int in outputs.size():
+		if int((outputs[index] as Array)[1]) == XREBlueprintGraph.EXEC: exec_outs.append(index)
+	var legs_in: Array[int] = []
+	var legs_out: Array[int] = []
 	for side: int in 2:
 		var input := side == 0
 		var specs := inputs if input else outputs
@@ -257,26 +406,35 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 			pin.type = int(spec[1])
 			pin.exec = pin.type == XREBlueprintGraph.EXEC
 			pin.key = ("in:" if input else "out:") + str(spec[0])
+			var name := str(spec[0])
 			if pinned.has(pin.key):
 				pin.pinned = true
 				pin.angle = deg_to_rad(float(pinned[pin.key]))
+			if parts.legs:
+				pin.mode = Mode.LEG
+				if input: legs_in.append(index)
+				else: legs_out.append(index)
+			elif pin.exec:
+				_place_exec(pin, parts, kind, name, exec_outs, options.route)
 			pin.root = Node3D.new()
 			pin.root.name = "Pin"
 			card.node.add_child(pin.root)
 			var color := PIPE_COLOR if pin.exec else XREBlueprintCanvas.type_color(pin.type)
 			if pin.exec:
-				pin.stem_length = LEG
 				pin.stem = XRERig.create_vr_mesh(_mesh(&"pipe", LEG), XREBlueprintCanvas.wire_material(PIPE_COLOR))
 				pin.shape = XRERig.create_vr_mesh(_mesh(&"flange", 0.0), XREBlueprintCanvas.wire_material(PIPE_COLOR))
 				pin.shape_radius = FLANGE_DEPTH * 0.5
 			else:
 				pin.stem = XRERig.create_vr_mesh(_mesh(&"stem", LEG), XREBlueprintCanvas.wire_material(color))
-				pin.shape = XRERig.create_vr_mesh(_mesh(port_shape(pin.type) if shapes else &"sphere", 0.0), XREBlueprintCanvas.wire_material(color))
+				pin.shape = XRERig.create_vr_mesh(_mesh(port_shape(pin.type) if options.shapes else &"sphere", 0.0), XREBlueprintCanvas.wire_material(color))
 			pin.stem.name = "Stem"
 			pin.shape.name = "Port"
 			pin.root.add_child(pin.stem)
 			pin.root.add_child(pin.shape)
-			var name := str(spec[0])
+			if kind == "branch" and not input and pin.exec:
+				# The tee's arm is marked by its branch's colour.
+				var ring := _part(pin.root, _mesh(&"ring", 0.0), TRUE_COLOR if index == exec_outs[0] else FALSE_COLOR, Vector3(0, 0, TEE_ARM * 0.64), Basis.IDENTITY)
+				ring.scale = Vector3.ONE * 1.12
 			var named := not parts.operator and not name.is_empty() and not (pin.exec and name in ["In", "Then", "Out", "Exec"])
 			if named: pin.flag = _add_flag(pin.root, name)
 			var key: String = spec[2] if spec.size() > 2 else ""
@@ -289,17 +447,59 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 			if input: card.input_types[index] = pin.type
 			else: card.output_types[index] = pin.type
 			parts.pins.append(pin)
-	# A first lay, each belt as Belt ports Fixed; the canvas lays them to the wires next.
+	if parts.legs: _place_legs(parts, legs_in, legs_out)
+	# A first lay of each belt, as Belt ports Fixed; the canvas lays them to the wires next.
 	for side: int in 2:
 		var on_side: Array[Pin] = []
 		for pin: Pin in parts.pins:
-			if pin.input == (side == 0) and not pin.exec: on_side.append(pin)
+			if pin.input == (side == 0) and pin.mode == Mode.BELT: on_side.append(pin)
 		var angles := XRERiserBelts.lay(PackedFloat32Array(), PackedByteArray(), on_side.size(), true)
 		for index: int in on_side.size():
 			if not on_side[index].pinned: on_side[index].angle = angles[index]
+	for pin: Pin in parts.pins: pose(card, parts, pin)
+
+
+## Where an execution port of a [param kind] block stands: the fittings' outputs on their pipes, the
+## loop's Break on its left; else an end (Ends, or To neighbour till the canvas lays it), several outputs
+## on one end side by side.
+static func _place_exec(pin: Pin, parts: Parts, kind: String, name: String, exec_outs: Array[int], route: StringName) -> void:
+	var order := exec_outs.find(pin.index)
+	var count := exec_outs.size()
+	if not pin.input and kind == "branch":
+		pin.mode = Mode.FITTING
+		var side := -1.0 if order == 0 else 1.0
+		pin.place = Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(0, parts.bottom - TEE_DROP, 0))
+		pin.stem_length = TEE_ARM
+		return
+	if not pin.input and kind in ["sequence", "switch"]:
+		pin.mode = Mode.FITTING
+		var x := (order - (count - 1) * 0.5) * COMB_STEP
+		pin.place = Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x, parts.bottom - TEE_DROP, 0))
+		pin.stem_length = COMB_LEG
+		return
+	if kind in ["for_each", "for_each_pair"] and (not pin.input and order == 0 or pin.input and name == "Break"):
+		pin.mode = Mode.FITTING
+		var side := 1.0 if not pin.input else -1.0
+		var turn := Basis(Vector3.RIGHT, PI * 0.5) if not pin.input else Basis(Vector3.UP, -PI * 0.5)
+		pin.place = Transform3D(turn, Vector3(side * (parts.half.x + 0.035), parts.upper * 0.2 if not pin.input else 0.0, 0))
+		pin.stem_length = 0.03 if not pin.input else LEG
+		return
+	pin.mode = Mode.END
+	pin.may_end = route == XREFeatureSettings.TO_NEIGHBOUR
+	var ends := maxi(1, count - (1 if kind in ["for_each", "for_each_pair"] else 0))
+	var at := order - (1 if kind in ["for_each", "for_each_pair"] else 0)
+	pin.across = 0.0 if pin.input or ends <= 1 else (at - (ends - 1) * 0.5) * END_STEP
+
+
+## A square with legs: inputs stand up from its top in a row, every other one longer; outputs hang down.
+static func _place_legs(parts: Parts, ins: Array[int], outs: Array[int]) -> void:
 	for pin: Pin in parts.pins:
-		pin.at_end = pin.exec
-		pose(card, parts, pin)
+		var row := ins if pin.input else outs
+		var order := row.find(pin.index)
+		var span := minf(SQUARE * 0.8, 0.02 * (row.size() - 1)) if pin.input else 0.03
+		var x := 0.0 if row.size() <= 1 else -span * 0.5 + span * order / (row.size() - 1)
+		pin.place = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5 if pin.input else PI * 0.5), Vector3(x, parts.top if pin.input else parts.bottom, 0))
+		pin.stem_length = LEG + (LEG_STEP if pin.input and order % 2 == 1 else 0.0)
 
 
 ## A label of a node: one-sided, as all of them, and sorted over the node's merged body ([constant OVER_BODY]).
@@ -310,7 +510,7 @@ static func _label(text: String, size: int) -> Label3D:
 	return label
 
 
-## A port's name on a flag across its pin, readable from both sides: over an input's pin, under an output's.
+## A port's name on a flag across its pin, readable from both sides.
 static func _add_flag(root: Node3D, text: String) -> Node3D:
 	var flag := Node3D.new()
 	flag.name = "Flag"
@@ -332,10 +532,8 @@ static func _add_cube(root: Node3D, text: String, color: Color) -> Node3D:
 	cube.name = "Value"
 	root.add_child(cube)
 	var width := clampf(VALUE_MIN + text.length() * VALUE_PER_CHAR, VALUE_MIN, VALUE_MAX)
-	var rim := XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width, VALUE_HEIGHT, width)), XREBlueprintCanvas.shared_material(color, true))
-	cube.add_child(rim)
-	var inner := XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width + 0.0004, VALUE_HEIGHT * 0.8, width + 0.0004)), XREBlueprintCanvas.shared_material(VALUE_COLOR, true))
-	cube.add_child(inner)
+	cube.add_child(XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width, VALUE_HEIGHT, width)), XREBlueprintCanvas.shared_material(color, true)))
+	cube.add_child(XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width + 0.0004, VALUE_HEIGHT * 0.8, width + 0.0004)), XREBlueprintCanvas.shared_material(VALUE_COLOR, true)))
 	var shown := fit(text, VALUE_SIZE, 11, width * 0.86)
 	for face: int in 4:
 		var turn := Basis(Vector3.UP, face * PI * 0.5)
@@ -346,39 +544,50 @@ static func _add_cube(root: Node3D, text: String, color: Color) -> Node3D:
 	return cube
 
 
-## Lays [param pin] of [param card] as its fields say: on its end, or on its belt at its angle, the pin out
-## from where it leaves the collar; and gives the card its port's point and direction. True if it moved.
+## Lays [param pin] of [param card] as its fields say — on its belt at its angle, the pin out from where it
+## leaves the collar; on its end; where its fitting or leg is — and gives the card its port's point and
+## direction. True if it moved.
 static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 	var place: Transform3D
 	var start := 0.0
-	if pin.at_end:
-		var up := pin.input
-		place = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5 if up else PI * 0.5), Vector3(0, parts.top if up else parts.bottom, 0))
-	else:
-		place = Transform3D(Basis(Vector3.UP, pin.angle), Vector3(0, parts.upper if pin.input else parts.lower, 0))
-		start = XRERiserBelts.surface(parts.half, pin.angle)
-	var length := PIPE_STUB if pin.at_end else pin.stem_length
+	var length := pin.stem_length
+	match pin.mode:
+		Mode.BELT:
+			place = Transform3D(Basis(Vector3.UP, pin.angle), Vector3(0, parts.upper if pin.input else parts.lower, 0))
+			start = XRERiserBelts.surface(parts.half, pin.angle)
+		Mode.END:
+			place = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5 if pin.input else PI * 0.5), Vector3(pin.across, parts.top if pin.input else parts.bottom, 0))
+			length = PIPE_STUB
+		_:
+			place = pin.place
 	var along := Basis(Vector3.RIGHT, PI * 0.5)
 	var stem_place := Transform3D(along.scaled(Vector3(1, length / LEG, 1)), Vector3(0, 0, start + length * 0.5))
 	var shape_at := start + length + pin.shape_radius * 0.55
-	var shape_place := Transform3D(along, Vector3(0, 0, shape_at))
-	pin.tip = shape_at
 	var moved := not place.is_equal_approx(pin.root.transform) or not stem_place.is_equal_approx(pin.stem.transform)
 	pin.root.transform = place
 	pin.stem.transform = stem_place
-	pin.shape.transform = shape_place
+	pin.shape.transform = Transform3D(along, Vector3(0, 0, shape_at))
+	# Upright and across a leg or an end, as on a belt; facing the node's front and back.
+	var upright := place.basis.inverse() if pin.mode in [Mode.LEG, Mode.END] else Basis.IDENTITY
 	if pin.flag != null:
-		pin.flag.visible = not pin.at_end
-		var lift := COLLAR * 0.5 + FLAG_HEIGHT * 0.5 + FLAG_GAP
-		pin.flag.position = Vector3(0, lift if pin.input else -lift, start + LEG * 0.5)
+		pin.flag.visible = pin.mode != Mode.END
+		match pin.mode:
+			Mode.BELT:
+				var lift := COLLAR * 0.5 + FLAG_HEIGHT * 0.5 + FLAG_GAP
+				pin.flag.transform = Transform3D(Basis.IDENTITY, Vector3(0, lift if pin.input else -lift, start + LEG * 0.5))
+			Mode.FITTING:
+				pin.flag.transform = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0, -FLAG_HEIGHT, length * 0.6))
+			Mode.LEG:
+				var width := XREBlueprintCanvas.text_width(pin.flag.get_child(1).get("text") as String, FLAG_SIZE) * 0.5 + 0.014
+				pin.flag.transform = Transform3D(upright, place.affine_inverse() * (place * Vector3(0, 0, length * 0.5) + Vector3(width, 0, 0)))
 	if pin.cube != null:
-		pin.cube.position = Vector3(0, 0, shape_at + pin.shape_radius + VALUE_GAP * 0.5 + pin.cube_width * 0.5)
+		pin.cube.transform = Transform3D(upright, Vector3(0, 0, shape_at + pin.shape_radius + VALUE_GAP * 0.5 + (VALUE_HEIGHT if pin.mode == Mode.LEG else pin.cube_width) * 0.5))
 	var point := place * Vector3(0, 0, shape_at)
 	var direction := place.basis * Vector3.BACK
-	var at := pin.index if pin.input else card.inputs.size() + pin.index
+	var index := pin.index if pin.input else card.inputs.size() + pin.index
 	if pin.input: card.inputs[pin.index] = point
 	else: card.outputs[pin.index] = point
-	card.directions[at] = direction
+	card.directions[index] = direction
 	if moved: card.reach_known = false
 	return moved
 
@@ -397,29 +606,36 @@ static func port_shape(type: int) -> StringName:
 	return &"sphere"
 
 
-## The shared mesh of a pin's part [param kind] ([param length] for a stem): along Y, centred.
+## The shared mesh of a part [param kind] ([param length] for a stem, a rod, a bar; a disc's radius): along Y, centred.
 static func _mesh(kind: StringName, length: float) -> Mesh:
 	var key := [kind, length]
 	if _meshes.has(key): return _meshes[key]
 	var mesh: Mesh
 	var r := SHAPE_RADIUS
 	match kind:
-		&"stem", &"pipe":
+		&"stem", &"pipe", &"rod", &"bar":
 			var cylinder := CylinderMesh.new()
-			cylinder.top_radius = STEM_RADIUS if kind == &"stem" else PIPE_RADIUS
+			cylinder.top_radius = {&"stem": STEM_RADIUS, &"pipe": PIPE_RADIUS, &"rod": 0.003, &"bar": 0.0035}[kind]
 			cylinder.bottom_radius = cylinder.top_radius
 			cylinder.height = length
 			cylinder.radial_segments = 8 if kind == &"stem" else 12
 			cylinder.rings = 1
 			mesh = cylinder
-		&"flange":
+		&"flange", &"disc":
 			var disc := CylinderMesh.new()
-			disc.top_radius = FLANGE_RADIUS
-			disc.bottom_radius = FLANGE_RADIUS
-			disc.height = FLANGE_DEPTH
-			disc.radial_segments = 20
+			disc.top_radius = FLANGE_RADIUS if kind == &"flange" else length
+			disc.bottom_radius = disc.top_radius
+			disc.height = FLANGE_DEPTH if kind == &"flange" else 0.008
+			disc.radial_segments = 24
 			disc.rings = 1
 			mesh = disc
+		&"knot":
+			var knot := SphereMesh.new()
+			knot.radius = length
+			knot.height = length * 2.0
+			knot.radial_segments = 12
+			knot.rings = 6
+			mesh = knot
 		&"sphere":
 			var ball := SphereMesh.new()
 			ball.radius = r * 0.95

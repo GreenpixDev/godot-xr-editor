@@ -70,6 +70,9 @@ const KEYPAD_LEAD := 0.03
 const FAN_SPEED := 8.0
 ## How fast the stick tilted all the way turns a held card that doesn't face the head, in radians a second (D-115).
 const CARD_STICK_RATE := PI / 3.0
+## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
+const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
+		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE]
 ## How many blocks the next-block suggestions offer, and a group of the ring (D-093).
 const SUGGESTIONS := 5
 const RING_BLOCKS := 8
@@ -579,6 +582,7 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	add_child(_floating_ui)
 	canvas = XREBlueprintCanvas.new()
 	canvas.set_space(document.features.get_value(XREFeatureSettings.GRAPH_SPACE))
+	_set_riser_modes(document.features)
 	_set_node_modes(document.features)
 	canvas.set_rim_ports(document.features.get_value(XREFeatureSettings.SIGN_PORTS) == XREFeatureSettings.RIM)
 	canvas.set_turn_modes(document.features.get_value(XREFeatureSettings.GRAPH_TURN), document.features.get_value(XREFeatureSettings.GRAPH_PARTS) == XREFeatureSettings.PARTS)
@@ -3491,6 +3495,7 @@ func _feature_changed(key: StringName) -> void:
 	var value := _document.features.get_value(key)
 	var switched := false
 	if key == XREFeatureSettings.GRAPH_SPACE: switched = canvas.set_space(value)
+	elif key in RISER_SETTINGS: switched = _set_riser_modes(_document.features)
 	elif key in [XREFeatureSettings.NODE_FACING, XREFeatureSettings.NODE_VOLUME, XREFeatureSettings.NODE_BACK, XREFeatureSettings.PIN_PLACE, XREFeatureSettings.CARD_MIRROR]:
 		switched = _set_node_modes(_document.features)
 	elif key == XREFeatureSettings.SIGN_PORTS: switched = canvas.set_rim_ports(value == XREFeatureSettings.RIM)
@@ -3527,6 +3532,12 @@ func _holds_graph() -> bool:
 	for pointer: Pointer in _pointers:
 		if pointer.held != null or pointer.bend_edge >= 0 or pointer.carried != null or not pointer.pull.is_empty() or not pointer.token_key.is_empty(): return true
 	return false
+
+
+## Gives the canvas Riser's variants of [param features] (docs/graph_3d_riser.md, item 8); true if they changed, for a rebuild.
+func _set_riser_modes(features: XREFeatureSettings) -> bool:
+	return canvas.set_riser_modes(features.get_value(XREFeatureSettings.BELT_PORTS), features.get_value(XREFeatureSettings.PIPE_ROUTE),
+			features.get_value(XREFeatureSettings.RISER_LAYOUT), features.get_value(XREFeatureSettings.NODE_NAMES), features.get_value(XREFeatureSettings.PURE_SHAPE))
 
 
 ## Gives the canvas Node facing, Node volume, Node back, Pins and Card mirror

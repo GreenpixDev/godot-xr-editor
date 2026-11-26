@@ -44,6 +44,7 @@ const GROUPS: Dictionary[StringName, String] = {
 	&"objects": "Objects",
 	&"wires": "Wires",
 	&"blocks": "Blocks",
+	&"riser": "Riser",
 }
 
 ## Where the settings tab shows a section's subsections (D-116).
@@ -122,6 +123,37 @@ const SSAA_2X := &"ssaa_2x"
 const GRAPH_SPACE := &"graph_space"
 const CARDS := &"cards"
 const RISER := &"riser"
+## Riser: where a belt's ports stand — [constant DRAW_IO], each towards its neighbour until pinned; [constant FIXED]
+## in order, 90° apart from the first face.
+const BELT_PORTS := &"belt_ports"
+const DRAW_IO := &"draw_io"
+## Riser: the execution pipe's route — [constant TO_NEIGHBOUR], its ports towards the neighbour as pins are;
+## [constant ENDS_CURVED] from the bottom end to the top end, a curve; [constant ENDS_ELBOWS] the same in
+## straight pieces and elbows.
+const PIPE_ROUTE := &"pipe_route"
+const TO_NEIGHBOUR := &"to_neighbour"
+const ENDS_CURVED := &"ends_curved"
+const ENDS_ELBOWS := &"ends_elbows"
+## Riser: where nodes without a place of their own stand — [constant COLUMNS], time down a column; [constant CARDS]
+## where their cards are; [constant SPIRAL] round the user. Cards and Spiral only with Pipe route To neighbour.
+const RISER_LAYOUT := &"riser_layout"
+const COLUMNS := &"columns"
+const SPIRAL := &"spiral"
+## Riser: what a node's faces show — the icon and the name, the icon, the name, or the icon and the name under the ray.
+const NODE_NAMES := &"node_names"
+const ICON_AND_NAME := &"icon_and_name"
+const ICON := &"icon"
+const NAME := &"name"
+const NAME_ON_AIM := &"name_on_aim"
+## Riser: a pure node's shape — a die or a sensor with pins on collars; a square with legs, inputs up, the output down.
+const PURE_SHAPE := &"pure_shape"
+const DIE_AND_SENSOR := &"die_and_sensor"
+const SQUARE_WITH_LEGS := &"square_with_legs"
+## Riser: a node turned in the hands to look at it — [constant RETURNS] to its orientation when let go, or
+## [constant STAYS] turned, snapped to 90° (docs/graph_3d_inspect.md).
+const NODE_TURN := &"node_turn"
+const RETURNS := &"returns"
+const STAYS := &"stays"
 ## Which logic graph nodes turn towards the head ([XREBlueprintCanvas], D-115;
 ## with [constant NODE_VOLUME] it took the place of Node display, D-039):
 ## [constant ON] all of them, as Billboard did; only the shorthands — signs,
@@ -458,15 +490,70 @@ const SCENE_COLLECTION := &"scene_collection"
 const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	GRAPH_SPACE: {
 		"category": Category.EDITOR,
-		"group": &"cards",
+		"group": &"riser",
 		"title": "Graph space",
 		"values": [CARDS, RISER],
 		"labels": ["Cards", "Riser"],
 		"hint": "Cards: flat cards, as before. Riser: solid nodes on white execution pipes, time running down, inputs on the upper belt and outputs on the lower; nothing turns to you. Each keeps its own places.",
 	},
+	BELT_PORTS: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Belt ports",
+		"values": [DRAW_IO, FIXED],
+		"labels": ["Draw.io", "Fixed"],
+		"hint": "With Riser. Draw.io: each pin turns towards the other end of its wire until you pin it with the grip along the belt (a white ring); grip on the ring frees it. Fixed: pins in order, 90° apart.",
+	},
+	PIPE_ROUTE: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Pipe route",
+		"values": [TO_NEIGHBOUR, ENDS_CURVED, ENDS_ELBOWS],
+		"labels": ["To neighbour", "Ends, curved", "Ends, elbows"],
+		"hint": "With Riser. To neighbour: the pipe's ports face the next node, on an end or a collar. Ends: in at the top, out at the bottom; curved, or straight with elbows round a node above.",
+	},
+	RISER_LAYOUT: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Riser layout",
+		"values": [COLUMNS, CARDS, SPIRAL],
+		"labels": ["Columns", "Cards", "Spiral"],
+		"hint": "With Riser, for nodes not yet moved. Columns: time down from 1.70 m, the next column 30 cm right below 0.95 m. Cards: where the cards are. Spiral: round you. Cards and Spiral need Pipe route To neighbour; with Ends they lay out as Columns.",
+	},
+	NODE_NAMES: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node names",
+		"values": [ICON_AND_NAME, ICON, NAME, NAME_ON_AIM],
+		"labels": ["Icon and name", "Icon", "Name", "Name on aim"],
+		"hint": "With Riser: what a node's four faces show. Name on aim: the icon, and the name while your ray is on the node. The full name is under the ray anyway.",
+	},
+	PURE_SHAPE: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Pure shape",
+		"values": [DIE_AND_SENSOR, SQUARE_WITH_LEGS],
+		"labels": ["Die and sensor", "Square with legs"],
+		"hint": "With Riser. Die and sensor: an operator a die with its sign, a getter a sensor, pins on collars. Square with legs: a cube, inputs as legs on top, the result a leg below; it faces you when made.",
+	},
+	NODE_TURN: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node turn",
+		"values": [RETURNS, STAYS],
+		"labels": ["Returns", "Stays"],
+		"hint": "With Riser: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical.",
+	},
 	NODE_FACING: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Node facing",
 		"values": [ON, SHORTHANDS, OFF],
 		"labels": ["On", "Shorthands", "Off"],
@@ -475,6 +562,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	NODE_VOLUME: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Node volume",
 		"values": [FLAT, SOLID],
 		"labels": ["2D", "3D"],
@@ -492,6 +580,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	PIN_PLACE: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Pins",
 		"values": [BOTH_FACES, FACE, EDGE],
 		"labels": ["Both faces", "On the face", "On the edge"],
@@ -509,6 +598,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	SIGN_PORTS: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Sign ports",
 		"values": [RIM, SIDES],
 		"labels": ["Rim", "Sides"],
@@ -517,6 +607,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	GRAPH_TURN: {
 		"category": Category.EDITOR,
 		"group": &"view",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Graph turn",
 		"values": [FIXED, FLIP, STEPS, AIM],
 		"labels": ["Fixed", "Flip 180°", "Steps 90°", "On aim"],
@@ -525,6 +616,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	GRAPH_PARTS: {
 		"category": Category.EDITOR,
 		"group": &"view",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Graph parts",
 		"values": [WHOLE, PARTS],
 		"labels": ["Whole", "Parts"],
@@ -533,6 +625,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	PORT_DISPLAY: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Port display",
 		"values": [SPHERE, FLAT],
 		"labels": ["Sphere", "Flat"],
@@ -541,6 +634,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	NODE_STYLE: {
 		"category": Category.EDITOR,
 		"group": &"cards",
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Node style",
 		"values": [ARCHETYPES, CLASSIC],
 		"labels": ["Archetypes", "Classic"],
@@ -811,6 +905,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	},
 	GRAPH_DRAWING: {
 		"category": Category.GRAPHICS,
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Graph drawing",
 		"values": [PER_NODE, MERGED, CARD_MERGED],
 		"labels": ["Per node", "Ports merged", "Card merged"],
@@ -833,6 +928,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 	},
 	GRAPH_TEXT: {
 		"category": Category.GRAPHICS,
+		"requires": {GRAPH_SPACE: [CARDS]},
 		"title": "Graph text",
 		"values": [LABELS, MERGED],
 		"labels": ["Labels", "Merged"],
