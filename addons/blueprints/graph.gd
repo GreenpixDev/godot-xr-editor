@@ -34,6 +34,15 @@ extends Resource
 
 const FORMAT_VERSION := 4
 const MAX_NODES := 256
+## A block's or a variable's places in the VR editor's graph spaces other than its cards
+## (docs/graph_3d_riser.md): [code]vr_spaces[/code], a Dictionary by space name, each a Dictionary of
+## [code]position[/code] (Vector3, meters in the graph's space), [code]yaw[/code] (radians about the
+## vertical) and [code]pins[/code] (Dictionary: a port's key, "in:<name>" or "out:<name>", to the angle
+## in degrees its pin is pinned at in the node's axes). Each space keeps its own: one never moves another's.
+## The compiler and GraphEdit ignore them; placement only, as [code]position[/code] is.
+const VR_SPACES := "vr_spaces"
+## The space of solid nodes on execution pipes (Graph space Riser).
+const RISER_SPACE := "riser"
 ## Most bends one wire keeps (D-081).
 const MAX_BENDS := 16
 ## Bends of a block's wire to its object in the scene, from its Target port,
@@ -165,6 +174,7 @@ func structure_key() -> Array:
 		shape.erase("vr_depth")
 		shape.erase("vr_rotation")
 		shape.erase("vr_anchor")
+		shape.erase(VR_SPACES)
 		shape.erase(SCENE_BENDS)
 		shape.erase(VARIABLE_BENDS)
 		blocks.append(shape)
@@ -179,6 +189,7 @@ func structure_key() -> Array:
 		var shape := variable.duplicate(true)
 		shape.erase("vr_position")
 		shape.erase("vr_depth")
+		shape.erase(VR_SPACES)
 		kept.append(shape)
 	# The functions' signatures (their plates and calls), not their bodies; a body's own.
 	var signatures: Array = functions.map(XREBlueprintUserFunctions.signature_of)
@@ -1269,6 +1280,8 @@ func validate() -> PackedStringArray:
 			errors.append("Variable %s has an invalid VR position." % name)
 		if variable.has("vr_depth") and (not typeof(variable["vr_depth"]) in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(variable["vr_depth"]))):
 			errors.append("Variable %s has invalid VR depth." % name)
+		if variable.has(VR_SPACES) and not valid_spaces(variable[VR_SPACES]):
+			errors.append("Variable %s has invalid VR spaces." % name)
 		if variable.has("vr_collapsed") and not variable["vr_collapsed"] is bool:
 			errors.append("Variable %s has an invalid VR drawer." % name)
 	for block: Dictionary in nodes:
@@ -1296,6 +1309,8 @@ func validate() -> PackedStringArray:
 			errors.append("Block #%s has invalid VR anchor." % id)
 		if block.has("vr_links") and not block["vr_links"] is Array:
 			errors.append("Block #%s has invalid VR links." % id)
+		if block.has(VR_SPACES) and not valid_spaces(block[VR_SPACES]):
+			errors.append("Block #%s has invalid VR spaces." % id)
 		if block.has("vr_heading") and not str(block["vr_heading"]) in ["operation", "member"]:
 			errors.append("Block #%s has invalid VR heading." % id)
 		for key: String in [SCENE_BENDS, VARIABLE_BENDS]:
@@ -1567,6 +1582,42 @@ func _validate_call(block: Dictionary) -> PackedStringArray:
 
 
 ## Bends of a connection (D-081): finite points, at most [constant MAX_BENDS].
+## Whether [param spaces] is a [constant VR_SPACES] entry: a Dictionary of spaces by name, each with an
+## optional finite Vector3 [code]position[/code], a finite number [code]yaw[/code] and [code]pins[/code],
+## a Dictionary of port keys to finite angles.
+static func valid_spaces(spaces: Variant) -> bool:
+	if not spaces is Dictionary: return false
+	for space: Variant in spaces as Dictionary:
+		var place: Variant = (spaces as Dictionary)[space]
+		if not space is String or not place is Dictionary: return false
+		var entry := place as Dictionary
+		if entry.has("position") and (not entry["position"] is Vector3 or not (entry["position"] as Vector3).is_finite()): return false
+		if entry.has("yaw") and (not typeof(entry["yaw"]) in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(entry["yaw"]))): return false
+		if entry.has("pins"):
+			if not entry["pins"] is Dictionary: return false
+			for key: Variant in entry["pins"] as Dictionary:
+				var angle: Variant = (entry["pins"] as Dictionary)[key]
+				if not key is String or not typeof(angle) in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(angle)): return false
+	return true
+
+
+## The place [param entry] (a block or a variable) keeps in graph space [param space], or an empty one.
+static func space_place(entry: Dictionary, space: String) -> Dictionary:
+	var spaces: Variant = entry.get(VR_SPACES)
+	if not spaces is Dictionary: return {}
+	var place: Variant = (spaces as Dictionary).get(space)
+	return place as Dictionary if place is Dictionary else {}
+
+
+## Sets [param key] of [param entry]'s place in graph space [param space] to [param value], making the
+## place if it has none; for the snapshot a commit takes.
+static func set_space_value(entry: Dictionary, space: String, key: String, value: Variant) -> void:
+	if not entry.get(VR_SPACES) is Dictionary: entry[VR_SPACES] = {}
+	var spaces: Dictionary = entry[VR_SPACES]
+	if not spaces.get(space) is Dictionary: spaces[space] = {}
+	(spaces[space] as Dictionary)[key] = value
+
+
 static func _valid_bends(bends: Variant) -> bool:
 	if not bends is PackedVector3Array or (bends as PackedVector3Array).size() > MAX_BENDS: return false
 	for point: Vector3 in bends as PackedVector3Array:

@@ -578,6 +578,7 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	_floating_ui.name = "FloatingUI"
 	add_child(_floating_ui)
 	canvas = XREBlueprintCanvas.new()
+	canvas.set_space(document.features.get_value(XREFeatureSettings.GRAPH_SPACE))
 	_set_node_modes(document.features)
 	canvas.set_rim_ports(document.features.get_value(XREFeatureSettings.SIGN_PORTS) == XREFeatureSettings.RIM)
 	canvas.set_turn_modes(document.features.get_value(XREFeatureSettings.GRAPH_TURN), document.features.get_value(XREFeatureSettings.GRAPH_PARTS) == XREFeatureSettings.PARTS)
@@ -1528,6 +1529,7 @@ func _add_from_menu(action: Dictionary, point: Variant = null) -> void:
 	# Where the block was picked is in the operation's name (D-093): the log tells the palette's variants apart.
 	var title: String = ADD_TITLES.get(str(action.get("origin", "")), "Add Block")
 	canvas.turn_to_head(block, canvas.position_from_block({"position": position, "vr_depth": place.z}))
+	canvas.place_new(block, canvas.position_from_block({"position": position, "vr_depth": place.z}))
 	var id: int = blueprint.perform(blueprint.insert_block.bind(block, position, _menu_wire if box.is_empty() else {}, action.get("target") as Node, title), &"vr_panel")
 	if id < 0:
 		_message(blueprint.last_error)
@@ -1904,6 +1906,7 @@ func _place_copy(action: Dictionary, point: Vector3, beside: bool) -> void:
 		position = Vector2(place.x, place.y)
 		block["vr_depth"] = place.z
 	canvas.turn_to_head(block, canvas.position_from_block({"position": position, "vr_depth": block["vr_depth"]}))
+	canvas.place_new(block, point)
 	var id: int = blueprint.perform(blueprint.insert_block.bind(block, position, {}, action.get("target") as Node, "Duplicate Block"), &"vr_graph")
 	if id < 0:
 		_message(blueprint.last_error)
@@ -3487,7 +3490,8 @@ func _feature_changed(key: StringName) -> void:
 		return
 	var value := _document.features.get_value(key)
 	var switched := false
-	if key in [XREFeatureSettings.NODE_FACING, XREFeatureSettings.NODE_VOLUME, XREFeatureSettings.NODE_BACK, XREFeatureSettings.PIN_PLACE, XREFeatureSettings.CARD_MIRROR]:
+	if key == XREFeatureSettings.GRAPH_SPACE: switched = canvas.set_space(value)
+	elif key in [XREFeatureSettings.NODE_FACING, XREFeatureSettings.NODE_VOLUME, XREFeatureSettings.NODE_BACK, XREFeatureSettings.PIN_PLACE, XREFeatureSettings.CARD_MIRROR]:
 		switched = _set_node_modes(_document.features)
 	elif key == XREFeatureSettings.SIGN_PORTS: switched = canvas.set_rim_ports(value == XREFeatureSettings.RIM)
 	elif key in [XREFeatureSettings.GRAPH_TURN, XREFeatureSettings.GRAPH_PARTS]:
@@ -6748,6 +6752,7 @@ func _create_member_block(kind: String) -> void:
 	if item.get("anchor") is Vector3: block["vr_anchor"] = item["anchor"]
 	block["vr_depth"] = canvas.block_depth(_choice_point)
 	canvas.turn_to_head(block, _choice_point)
+	canvas.place_new(block, _choice_point)
 	var id: int = blueprint.perform(blueprint.insert_block.bind(block, canvas.block_position(_choice_point), {}, item["node"] as Node, "Create From Scene"), &"vr_graph")
 	cancel_connection()
 	if id < 0:

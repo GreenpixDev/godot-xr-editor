@@ -281,6 +281,14 @@ const ARROW_SPEED := 0.12
 const ARROW_MARGIN := 0.035
 const ARROW_END := 0.025
 const ARROW_END_SCALE := 1.5
+## Graph space Riser (docs/graph_3d_riser.md): the top of a column above the floor and how far down it
+## goes (1.70 to 0.95 m), proposals; a pin turns only past [constant BELT_STEP]; an execution pipe's
+## arrowheads are this much larger than a wire's, to stand out of the pipe.
+const RISER_TOP := 1.70
+const RISER_SPAN := 0.75
+const BELT_STEP := deg_to_rad(1.0)
+const PIPE_ARROW := 2.4
+const RISER_BOX_ASIDE := 0.2
 const ARROW_LIMIT := 1024
 
 ## A socket of a card that is not one of its block's ports (D-052).
@@ -397,6 +405,11 @@ class Card:
 	var input_types: Array[int] = []
 	var output_types: Array[int] = []
 	var ports: Array[MeshInstance3D] = []
+	## Graph space Riser: the way each port's wire leaves, in the card's space, inputs then outputs as
+	## [member ports]; empty for a card, whose wires leave its sides ([method _side]).
+	var directions: Array[Vector3] = []
+	## Graph space Riser: its pins, belts and ends ([XREBlueprintRiser]); null for a card.
+	var riser: XREBlueprintRiser.Parts
 	## Its ports drawn as one mesh of each look (Graph drawing Merged, D-168), or null.
 	var merge: XRECardMerge
 	## Graph detail By distance (D-172): its level of detail, 0 full to 3 a plate in the distant mesh, and the one
@@ -662,6 +675,13 @@ var _merging := false
 var _merge_whole := false
 ## Graph text Merged (D-171): a card's labels are drawn as one mesh of glyphs.
 var _merge_text := false
+## Graph drawing and Graph text as the settings ask; Graph space Riser merges its nodes whole whatever they ask.
+var _asked_merge := XREFeatureSettings.PER_NODE
+var _asked_text := false
+## Graph space ([constant XREFeatureSettings.GRAPH_SPACE]): Cards or Riser (docs/graph_3d_riser.md).
+var _space := XREFeatureSettings.CARDS
+## Graph space Riser: places of nodes with none of their own yet, laid out at the last rebuild (Riser layout Columns).
+var _riser_laid: Dictionary[int, Vector3] = {}
 ## Graph detail By distance (D-172): cards lose detail with their distance from the head, by Detail distance's scale.
 var _detail := false
 var _detail_scale := 1.0
@@ -1262,6 +1282,7 @@ func get_node_modes() -> Array:
 
 ## Whether [param card] turns to the head (Node facing, D-115): every card, or only a shorthand's.
 func _faces(card: Card) -> bool:
+	if card.riser != null: return false
 	return _facing == XREFeatureSettings.ON or (_facing == XREFeatureSettings.SHORTHANDS and card.compact)
 
 
@@ -1269,7 +1290,196 @@ func _faces(card: Card) -> bool:
 ## it doesn't face the head.
 func turns_on_grab(id: int) -> bool:
 	var card := _find_card(id)
-	return card != null and not _faces(card)
+	return card != null and card.riser == null and not _faces(card)
+
+
+## Graph space ([constant XREFeatureSettings.GRAPH_SPACE], docs/graph_3d_riser.md): Cards, or Riser — solid
+## nodes on execution pipes, each with a place of its own, merged whole whatever Graph drawing and Graph
+## text ask. Takes effect on the next [method rebuild]; true if it changed.
+func set_space(space: StringName) -> bool:
+	if space == _space: return false
+	_pick_version += 1
+	_space = space
+	_riser_laid.clear()
+	_apply_merge_mode(XREFeatureSettings.CARD_MERGED if riser() else _asked_merge)
+	_apply_text_merging(_asked_text or riser())
+	return true
+
+
+## The graph space shown.
+func get_space() -> StringName:
+	return _space
+
+
+## Whether the graph is shown in Graph space Riser.
+func riser() -> bool:
+	return _space == XREFeatureSettings.RISER
+
+
+## Where [param block]'s Riser node stands in the canvas's space: its own place in the space, else where
+## the last layout put it (Riser layout Columns); the cards' places are never read.
+func riser_position(block: Dictionary) -> Vector3:
+	var place := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE)
+	if place.get("position") is Vector3: return place["position"]
+	return _riser_laid.get(int(block.get("id", -1)), Vector3.ZERO)
+
+
+## Gives [param block], new at [param point] in the canvas's space, its place there in Graph space Riser;
+## nothing in Cards. For the code that adds a block where the hand is.
+func place_new(block: Dictionary, point: Vector3) -> void:
+	if not riser(): return
+	XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "position", point)
+
+
+## Lays out the Riser nodes of [param graph] that have no place of their own (Riser layout Columns), the
+## tops of the columns 1.70 m above the floor when the canvas is in the tree (proposal of the requirements).
+func _lay_riser(graph: XREBlueprintGraph) -> void:
+	var heights: Dictionary[int, float] = {}
+	var known: Dictionary[int, Vector3] = {}
+	for block: Dictionary in graph.nodes:
+		if is_inline(block): continue
+		var id: int = block["id"]
+		heights[id] = XREBlueprintRiser.height_of(block, graph.ports(block, true), graph.ports(block, false))
+		var place := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE)
+		if place.get("position") is Vector3: known[id] = place["position"]
+	var layout := XRERiserLayout.new()
+	if is_inside_tree():
+		layout.top = RISER_TOP - global_position.y
+		layout.low = layout.top - RISER_SPAN
+	_riser_laid = layout.lay(graph, heights, known)
+
+
+## The wires of each Riser node, by its block's id: its belts are laid from them alone.
+var _riser_wires: Dictionary[int, Array] = {}
+
+
+## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]): of every node, or of
+## [param only]'s and its neighbours' (a node moved). An execution port goes on its end when its neighbour
+## is more above or below it (the way time runs there) than beside it, or has none; else on its collar.
+func _lay_belts(only: Card = null) -> void:
+	if not riser(): return
+	if only == null:
+		_riser_wires.clear()
+		for wire: Wire in _wires:
+			for card: Card in [wire.from, wire.to]:
+				if card == null: continue
+				if not _riser_wires.has(card.id): _riser_wires[card.id] = []
+				(_riser_wires[card.id] as Array).append(wire)
+		for card: Card in _cards: _lay_belt(card)
+		return
+	_lay_belt(only)
+	for wire: Wire in _riser_wires.get(only.id, []):
+		for card: Card in [wire.from, wire.to]:
+			if card != null and card != only: _lay_belt(card)
+
+
+func _lay_belt(card: Card) -> void:
+	if card.riser == null: return
+	var parts := card.riser
+	var inverse := card.node.transform.affine_inverse()
+	var wires: Array = _riser_wires.get(card.id, [])
+	var moved := false
+	var wanted: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array()]
+	var pinned: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
+	var belts: Array[Array] = [[], []]
+	for pin: XREBlueprintRiser.Pin in parts.pins:
+		var pull := Vector3.ZERO
+		for wire: Wire in wires:
+			var far := Vector3.INF
+			if pin.input and wire.to == card and wire.to_port == pin.index:
+				if wire.from != null: far = wire.from.node.position
+				elif _boxes.has_box(wire.variable): far = _boxes.box_point(wire.variable)
+			elif not pin.input and wire.from == card and wire.from_port == pin.index and wire.to != null:
+				far = wire.to.node.position
+			if far == Vector3.INF: continue
+			var local := inverse * far
+			if not local.is_zero_approx(): pull += local.normalized()
+		if pin.exec:
+			var aside := Vector2(pull.x, pull.z).length()
+			var along := pull.y if pin.input else -pull.y
+			var at_end := pull.is_zero_approx() or along > aside
+			if at_end != pin.at_end:
+				pin.at_end = at_end
+				moved = true
+			if at_end:
+				moved = XREBlueprintRiser.pose(card, parts, pin) or moved
+				continue
+		var side := 0 if pin.input else 1
+		wanted[side].append(XRERiserBelts.angle_of(pull) if not pin.pinned else pin.angle)
+		pinned[side].append(1 if pin.pinned else 0)
+		belts[side].append(pin)
+	for side: int in 2:
+		var angles := XRERiserBelts.lay(wanted[side], pinned[side], belts[side].size())
+		for index: int in belts[side].size():
+			var pin: XREBlueprintRiser.Pin = belts[side][index]
+			# Within a degree it stays as it is: no merge again for a hair.
+			if absf(angle_difference(pin.angle, angles[index])) > BELT_STEP: pin.angle = angles[index]
+			moved = XREBlueprintRiser.pose(card, parts, pin) or moved
+	if moved:
+		_pick_version += 1
+		_merge_card(card)
+
+
+## Gives [param card]'s pins the pinned angles [param block] keeps now (an undo may have changed them).
+func _refresh_pins(card: Card, block: Dictionary) -> void:
+	var pinned := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		pin.pinned = pinned.has(pin.key)
+		if pin.pinned: pin.angle = deg_to_rad(float(pinned[pin.key]))
+
+
+## Commits the Riser places of the nodes of [param ids] as one step of the graph's history, as
+## [method commit_move] a card's: in the block's [constant XREBlueprintGraph.VR_SPACES], never its card's
+## place. The first move keeps the layout: every node still where the layout put it gets that place too,
+## so that the next layout moves none of them (a proposal; the author has not decided it).
+func _commit_riser(document: XREBlueprintDocument, ids: Array[int]) -> bool:
+	var state := document.graph.snapshot()
+	for block: Dictionary in state["nodes"]:
+		var card := _find_card(int(block["id"]))
+		if card == null or card.riser == null: continue
+		var placed := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("position") is Vector3
+		if not ids.has(card.id) and placed: continue
+		XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "position", card.node.position)
+		if not is_zero_approx(card.yaw): XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "yaw", card.yaw)
+	return document.perform(document.commit.bind("Move Blocks", state), &"vr_graph")
+
+
+## Makes [param card], new in [method rebuild], [param block]'s Riser node at its place in the space,
+## with a plus and a trash over it as a card has.
+func _add_riser_node(card: Card, graph: XREBlueprintGraph, block: Dictionary) -> void:
+	var place := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE)
+	card.base = riser_position(block)
+	card.block_yaw = wrapf(float(place.get("yaw", 0.0)), -PI, PI)
+	card.yaw = card.block_yaw
+	card.node.position = card.base
+	add_child(card.node)
+	var inputs := graph.ports(block, true)
+	var outputs := graph.ports(block, false)
+	card.riser = XREBlueprintRiser.build(card, graph, block, inputs, outputs, _heading, _port_shapes, _value_mode != XREFeatureSettings.WINDOW, _class_icon)
+	card.normal = card.mesh.material_override
+	card.fixed = block.get("kind") in ["entry", "return"]
+	card.plus = Node3D.new()
+	card.node.add_child(card.plus)
+	if _plus_shown:
+		var face := Node3D.new()
+		face.position = card.plus_point
+		card.plus.add_child(face)
+		card.plus_faces.append(face)
+		for size: Vector3 in [Vector3(0.018, 0.004, 0.002), Vector3(0.004, 0.018, 0.002)]:
+			face.add_child(XRERig.create_vr_mesh(shared_box(size), shared_material(Color.WHITE, true)))
+	card.trash = Node3D.new()
+	card.trash.position = card.trash_point
+	card.node.add_child(card.trash)
+	if not card.fixed:
+		var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _style == XREFeatureSettings.ARCHETYPES else _trash_material)
+		if _style == XREFeatureSettings.ARCHETYPES: trash.scale = Vector3.ONE * TRASH_SCALE
+		card.trash.add_child(trash)
+	# Over the node, in its column's gap: they show while the ray is on it ([method _look_card]).
+	card.trash.visible = false
+	card.plus.visible = false
+	card.labels.assign(card.node.find_children("", "Label3D", true, false))
+	_orient(card)
+	_cards.append(card)
 
 
 ## Switches where signs' ports are to their rims ([param rim], D-115). Takes
@@ -1489,6 +1699,7 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 		var variable := str((source["params"] as Dictionary).get("variable", ""))
 		_linked_inputs[Vector2i(edge["to"], edge["to_port"])] = {"variable": variable, "getter": source["id"],
 				"type": XREBlueprintGraph.port_type(XREBlueprintGraph.variable_type(graph.find_variable(variable)))}
+	if riser(): _lay_riser(graph)
 	for block: Dictionary in graph.nodes:
 		# An inline Get Variable is no card: its wire comes from the variable's box (D-061).
 		if is_inline(block): continue
@@ -1496,6 +1707,9 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 		card.id = block["id"]
 		card.node = Node3D.new()
 		card.node.name = "Block%d" % card.id
+		if riser():
+			_add_riser_node(card, graph, block)
+			continue
 		card.base = position_from_block(block)
 		card.block_yaw = yaw_of(block)
 		card.yaw = card.block_yaw
@@ -1714,6 +1928,8 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 		# Drawn at all, the wire a link hides is faint (D-074).
 		if wire.link != null: set_wire_seen(wire, &"link", LINK_SEEN)
 		_wires.append(wire)
+	# Riser: the pins turn to their wires before the wires are laid.
+	_lay_belts()
 	_build_parts()
 	# New cards show the head what the settings say at once, not when it next moves (D-115).
 	_face_cards()
@@ -2229,6 +2445,12 @@ func _add_wire(wire: Wire, color: Color, entry: Dictionary, category: int = -1) 
 	# An execution wire is white: thicker alone, it hardly shows under the ray, so it takes the focus's gold (D-132).
 	wire.lit = wire_material(XREBlueprintFocus.FRAME if color.s < 0.1 else color, LIT_WIRE_GROW)
 	wire.pieces.append(wire.mesh)
+	# Riser: an execution wire is the white pipe (docs/graph_3d_riser.md, item 5); the bends kept are the
+	# cards' (D-081), in their space, not drawn here.
+	if riser():
+		if category == XREBlueprintGraph.EXEC: wire.mesh.radius = XREBlueprintRiser.PIPE_RADIUS
+		_fit_pieces(wire)
+		return
 	wire.bends = _bends_of(entry, wire.stored)
 	_fit_pieces(wire)
 
@@ -2429,6 +2651,7 @@ func position_from_block(block: Dictionary) -> Vector3:
 ## anywhere keeps its place in the shelf's row below the cards (D-052). They are
 ## the file's graph's: while a body is shown, they stay where they were.
 func _box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
+	if riser(): return _riser_box_places(graph)
 	var shelf := _shelf(graph)
 	var left := shelf.x
 	var low := shelf.y
@@ -2441,6 +2664,40 @@ func _box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
 			var point: Vector2 = (placed as Vector2) - _box_offset()
 			places[str(variable["name"])] = Vector3(point.x * PIXEL_SIZE, -point.y * PIXEL_SIZE, float(variable.get("vr_depth", 0.0)))
 		else: places[str(variable["name"])] = row + Vector3.RIGHT * XREBlueprintBoxes.SPACING * index
+	return places
+
+
+## Graph space Riser: where each variable's box stands — its own place in the space, else beside the first
+## node that reads or sets it, on the side away from where its sources stand, a step higher for each more
+## box there (proposal); boxes of variables nothing uses stand in a row under the columns.
+func _riser_box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
+	var users: Dictionary[String, int] = {}
+	for edge: Dictionary in graph.edges:
+		var source := graph.find_node(edge["from"])
+		if is_inline(source) and source["kind"] == "get_variable":
+			var name := str((source["params"] as Dictionary).get("variable", ""))
+			if not users.has(name): users[name] = int(edge["to"])
+	for block: Dictionary in graph.nodes:
+		if block.get("kind") != "set_variable": continue
+		var name := str((block["params"] as Dictionary).get("variable", ""))
+		if not users.has(name): users[name] = int(block["id"])
+	var places: Dictionary[String, Vector3] = {}
+	var stacked: Dictionary[int, int] = {}
+	var row := 0.0
+	for variable: Dictionary in graph.variables:
+		var name := str(variable["name"])
+		var own := XREBlueprintGraph.space_place(variable, XREBlueprintGraph.RISER_SPACE)
+		if own.get("position") is Vector3:
+			places[name] = own["position"]
+			continue
+		var user := _find_card(users.get(name, -1))
+		if user == null:
+			places[name] = Vector3(row, -0.6, 0.0)
+			row += XREBlueprintBoxes.SPACING
+			continue
+		var count: int = stacked.get(user.id, 0)
+		stacked[user.id] = count + 1
+		places[name] = user.node.position + Vector3(-RISER_BOX_ASIDE, 0.03 + count * 0.07, 0.0)
 	return places
 
 
@@ -2486,8 +2743,15 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 	if blocks.size() != _cards.size(): return false
 	for index: int in _cards.size():
 		if _cards[index].id != blocks[index]["id"]: return false
+	if riser(): _lay_riser(graph)
 	for index: int in _cards.size():
 		var card := _cards[index]
+		if card.riser != null:
+			card.base = riser_position(blocks[index])
+			card.block_yaw = wrapf(float(XREBlueprintGraph.space_place(blocks[index], XREBlueprintGraph.RISER_SPACE).get("yaw", 0.0)), -PI, PI)
+			card.yaw = card.block_yaw
+			_refresh_pins(card, blocks[index])
+			continue
 		card.base = position_from_block(blocks[index])
 		card.block_yaw = yaw_of(blocks[index])
 		card.yaw = card.block_yaw
@@ -2498,12 +2762,14 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 	for wire: Wire in _wires: _reload_bends(graph, wire)
 	for link: Wire in _variable_links: _reload_bends(graph, link)
 	for link: Wire in _scene_links: _reload_bends(graph, link)
+	_lay_belts()
 	update_wires()
 	return true
 
 
 ## Gives [param wire] the bends [param graph] keeps for it, on its edge or its link's block.
 func _reload_bends(graph: XREBlueprintGraph, wire: Wire) -> void:
+	if riser(): return
 	var entry: Dictionary = graph.find_node(wire.owner) if wire.owner >= 0 else (graph.edges[wire.edge] if wire.edge < graph.edges.size() else {})
 	wire.bends = _bends_of(entry, wire.stored)
 	_fit_pieces(wire)
@@ -2514,6 +2780,7 @@ func commit_move(document: XREBlueprintDocument, id: int) -> bool:
 	_pick_version += 1
 	var card := _find_card(id)
 	if card == null: return false
+	if card.riser != null: return _commit_riser(document, [id] as Array[int])
 	card.held_face = INF
 	var state := document.graph.snapshot()
 	# Its place in the graph, its part's turn undone; its yaw as its own (D-115).
@@ -2531,6 +2798,7 @@ func commit_move(document: XREBlueprintDocument, id: int) -> bool:
 ## one step of the graph's history, as [method commit_move] one card's.
 func commit_moves(document: XREBlueprintDocument, ids: Array[int]) -> bool:
 	_pick_version += 1
+	if riser(): return _commit_riser(document, ids)
 	var state := document.graph.snapshot()
 	for block: Dictionary in state["nodes"]:
 		var card := _find_card(int(block["id"])) if ids.has(block["id"]) else null
@@ -2552,6 +2820,7 @@ func preview_group(ids: Array[int], starts: Array[Vector3], shift: Vector3) -> v
 		card.held_frame = Engine.get_process_frames()
 		card.node.position = starts[index] + shift
 		_orient(card)
+	_lay_belts()
 	update_wires()
 
 
@@ -2563,6 +2832,7 @@ func preview_move(id: int, point: Vector3) -> void:
 	card.held_frame = Engine.get_process_frames()
 	card.node.position = point
 	_orient(card)
+	if card.riser != null: _lay_belts(card)
 	update_wires()
 
 
@@ -2577,6 +2847,7 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 	card.held_face = INF
 	card.node.transform = pose
 	_orient(card)
+	if card.riser != null: _lay_belts(card)
 	update_wires()
 
 
@@ -2589,6 +2860,10 @@ func commit_box_move(document: XREBlueprintDocument, variable: String) -> bool:
 	var state := document.graph.snapshot()
 	for entry: Dictionary in state["variables"]:
 		if entry["name"] != variable: continue
+		# Riser: the box's own place there, not its place by the cards.
+		if riser():
+			XREBlueprintGraph.set_space_value(entry, XREBlueprintGraph.RISER_SPACE, "position", point)
+			continue
 		entry["vr_position"] = Vector2(point.x, -point.y) / PIXEL_SIZE + _box_offset()
 		entry["vr_depth"] = point.z
 	return document.perform(document.commit.bind("Move Variable", state), &"vr_graph")
@@ -2675,6 +2950,10 @@ func face_user(head: Vector3, delta: float = 0.0, again: bool = false) -> void:
 ## Decides what each card shows the last head and turns it so (D-115): its part
 ## mirrored or not, turned round, its pins on its back, its sign's ports on the rim.
 func _face_cards() -> void:
+	# Riser nodes turn to nothing: they stand at their own yaw (docs/graph_3d_riser.md).
+	if riser():
+		for card: Card in _cards: _orient(card)
+		return
 	for part: Part in _parts: _mirror_part(part)
 	if _card_mirror and _turn_mode == XREFeatureSettings.FIXED: _sum_flows()
 	var local_head := to_local(_head_position)
@@ -2794,7 +3073,8 @@ func _bearing(part: Part, head: Vector3) -> float:
 ## (D-115), [param delta] seconds on (0: at once); nothing while something is held.
 ## True if a part turned.
 func _turn_parts(head: Vector3, delta: float) -> bool:
-	if _turn_frozen or _parts.is_empty(): return false
+	# Graph turn acts on cards; a Riser graph has no front to turn.
+	if _turn_frozen or _parts.is_empty() or riser(): return false
 	var changed := false
 	for part: Part in _parts:
 		if _turn_mode != XREFeatureSettings.AIM: part.target = _turn_target(part, _bearing(part, head))
@@ -2963,6 +3243,13 @@ func preview_grab(id: int, contact: Vector3, local_contact: Vector3, head: Vecto
 	var card := _find_card(id)
 	if card == null: return
 	card.held_frame = Engine.get_process_frames()
+	if card.riser != null:
+		# A Riser node keeps its orientation in the hand (docs/graph_3d_riser.md, item 6).
+		_orient(card)
+		card.node.global_position = contact - card.node.global_basis * local_contact
+		_lay_belts(card)
+		update_wires()
+		return
 	if not _faces(card):
 		# It turns to the head about the vertical, in steps of 15° with a margin, so
 		# that it doesn't flick between two while carried; the twist steps it further.
@@ -3258,8 +3545,9 @@ func _keep_port(card: Card, port: int, input: bool) -> void:
 
 func _look_card(card: Card) -> void:
 	# An archetype's trash shows on the card a ray is on, with Focus and Defocus off too (D-099).
-	if _style == XREFeatureSettings.ARCHETYPES:
+	if _style == XREFeatureSettings.ARCHETYPES or card.riser != null:
 		card.trash.visible = _in_focus(card.id)
+		if card.riser != null: card.plus.visible = card.trash.visible
 		if card.swap != null: card.swap.visible = card.trash.visible
 		if card.copy != null: card.copy.visible = card.trash.visible
 		if card.open != null: card.open.visible = card.trash.visible
@@ -4038,6 +4326,8 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 		# Past level 0 a card is its face alone (D-172): its ports, buttons and tokens are not shown.
 		if card.level > 0: continue
 		for face: Node3D in card.plus_faces:
+			# A Riser node's plus is over it in its column's gap: there only while the ray is on the node.
+			if card.riser != null and not card.plus.visible: break
 			var plus_point := card.plus_point
 			var plus_size := Vector3.ONE * PLUS_RADIUS * face.scale.x * 2.0
 			var plus_hit := _box_distance(card_origin, card_direction, AABB(plus_point - plus_size * 0.5, plus_size), nearest)
@@ -4471,8 +4761,8 @@ static func _box_distance(origin: Vector3, direction: Vector3, bounds: AABB, max
 
 
 func _port_distance(origin: Vector3, direction: Vector3, center: Vector3, scale: Vector3, maximum: float) -> float:
-	# A port on the edge is round too, seen from every side (D-115).
-	if _port_display == XREFeatureSettings.SPHERE or _pins == XREFeatureSettings.EDGE:
+	# A port on the edge is round too, seen from every side (D-115), as a Riser pin's end is.
+	if _port_display == XREFeatureSettings.SPHERE or _pins == XREFeatureSettings.EDGE or riser():
 		# The sphere and the same margin as a disc's around it.
 		var radius := (PORT_RADIUS + PORT_HIT_MARGIN) * scale.x
 		var along := (center - origin).dot(direction) / direction.length_squared()
@@ -4722,6 +5012,8 @@ func _port_position(card: Card, port: int, input: bool, finished: int = -1) -> V
 		return card.node.transform * (card.sockets[card.finished].center + Vector3.BACK * PORT_DEPTH)
 	var visual := card.ports[port if input else card.inputs.size() + port]
 	var center := card.inputs[port] if input else card.outputs[port]
+	# A Riser pin's wire leaves the shape on its end.
+	if card.riser != null: return card.node.transform * center
 	if _port_display == XREFeatureSettings.SPHERE or _pins == XREFeatureSettings.EDGE: return card.node.transform * center
 	return card.node.transform * (center + (Vector3.FORWARD if card.pins_back else Vector3.BACK) * PORT_DEPTH * visual.scale.z)
 
@@ -4729,12 +5021,15 @@ func _port_position(card: Card, port: int, input: bool, finished: int = -1) -> V
 ## Wires leave outputs rightwards and enter inputs from the left, as in GraphEdit: the card's
 ## own sides (D-090), so that a card turned towards the head — seen from the side or from behind
 ## the graph — sends its wires out of the side its ports are on, not along the graph's horizontal.
-func port_direction(id: int, input: bool) -> Vector3:
+## A node with a direction for each port (Graph space Riser) sends port [param port]'s its own way.
+func port_direction(id: int, input: bool, port: int = -1) -> Vector3:
 	var card := _find_card(id)
-	return _port_direction(card, input) if card != null else Vector3.ZERO
+	return _port_direction(card, input, port) if card != null else Vector3.ZERO
 
 
-static func _port_direction(card: Card, input: bool) -> Vector3:
+static func _port_direction(card: Card, input: bool, port: int = -1) -> Vector3:
+	var index := port if input else card.inputs.size() + port
+	if port >= 0 and index < card.directions.size(): return (card.node.basis * card.directions[index]).normalized()
 	return -_side(card) if input else _side(card)
 
 
@@ -4846,7 +5141,7 @@ func _list_arrows(wire: Wire, execution: bool, forward: bool, listed: int) -> in
 	var code := XREGraphArrows.MODE_AT_END if mode == XREFeatureSettings.AT_END \
 			else XREGraphArrows.MODE_RUNNING if mode == XREFeatureSettings.RUNNING else XREGraphArrows.MODE_CHEVRONS
 	if forward: code |= XREGraphArrows.SPEC_FORWARD
-	var size := 1.0 if execution else 0.8
+	var size := (PIPE_ARROW if riser() else 1.0) if execution else 0.8
 	var color := _arrow_color(wire)
 	var end := wire.pieces.size() - 1 if forward else 0
 	for index: int in wire.pieces.size():
@@ -4874,6 +5169,11 @@ func set_merging(merged: bool) -> bool:
 ## (the ports) or Card merged (every flat part of a card with a material a merge takes, faces too, merged
 ## again when anything under the card changes). Returns whether it changed.
 func set_merge_mode(mode: StringName) -> bool:
+	_asked_merge = mode
+	return _apply_merge_mode(XREFeatureSettings.CARD_MERGED if riser() else mode)
+
+
+func _apply_merge_mode(mode: StringName) -> bool:
 	_pick_version += 1
 	var merging := mode != XREFeatureSettings.PER_NODE
 	var whole := mode == XREFeatureSettings.CARD_MERGED
@@ -4931,6 +5231,11 @@ func _watches() -> bool:
 ## Graph text (D-171): [param merged] draws each card's labels as one mesh of glyphs, else each label itself as
 ## before. Returns whether it changed.
 func set_text_merging(merged: bool) -> bool:
+	_asked_text = merged
+	return _apply_text_merging(merged or riser())
+
+
+func _apply_text_merging(merged: bool) -> bool:
 	_pick_version += 1
 	if merged == _merge_text: return false
 	for card: Card in _cards:
@@ -5352,7 +5657,7 @@ func set_arrow_layout(native: bool) -> bool:
 func _arrows_on(arrows: MultiMesh, wire: Wire, execution: bool, forward: bool, head: Vector3, count: int) -> int:
 	var mode := _exec_arrows if execution else _data_arrows
 	if mode == XREFeatureSettings.OFF or not wire.mesh.visible or wire.lod > 0: return count
-	var size := 1.0 if execution else 0.8
+	var size := (PIPE_ARROW if riser() else 1.0) if execution else 0.8
 	var color := _arrow_color(wire)
 	var last := wire.pieces.size() - 1
 	for index: int in wire.pieces.size():
@@ -5652,7 +5957,8 @@ func wire_knot(edge: int, bend: int) -> MeshInstance3D:
 func insert_bend(edge: int, index: int, point: Vector3) -> int:
 	_pick_version += 1
 	var wire := _find_wire(edge)
-	if wire == null or not _bends_shown or wire.bends.size() >= XREBlueprintGraph.MAX_BENDS: return -1
+	# Riser: the bends kept are the cards', in their space; none are made here (docs/graph_3d_riser.md).
+	if wire == null or not _bends_shown or riser() or wire.bends.size() >= XREBlueprintGraph.MAX_BENDS: return -1
 	index = clampi(index, 0, wire.bends.size())
 	wire.bends.insert(index, point)
 	_fit_pieces(wire)

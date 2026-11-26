@@ -116,6 +116,12 @@ const TAA := &"taa"
 const SSAA_1_5X := &"ssaa_1_5x"
 const SSAA_2X := &"ssaa_2x"
 
+## The space the logic graph is laid out in (docs/graph_3d_riser.md): [constant CARDS], flat cards as
+## before; [constant RISER], solid nodes on execution pipes, time running downwards, nothing turning to
+## the head. Each space keeps its own place for every node: one never moves another's.
+const GRAPH_SPACE := &"graph_space"
+const CARDS := &"cards"
+const RISER := &"riser"
 ## Which logic graph nodes turn towards the head ([XREBlueprintCanvas], D-115;
 ## with [constant NODE_VOLUME] it took the place of Node display, D-039):
 ## [constant ON] all of them, as Billboard did; only the shorthands — signs,
@@ -450,6 +456,14 @@ const SCENE_COLLECTION := &"scene_collection"
 ## author's picks after the headset checks, D-076, D-114, D-131, D-133), the values' titles
 ## and a line of explanation.
 const DEFINITIONS: Dictionary[StringName, Dictionary] = {
+	GRAPH_SPACE: {
+		"category": Category.EDITOR,
+		"group": &"cards",
+		"title": "Graph space",
+		"values": [CARDS, RISER],
+		"labels": ["Cards", "Riser"],
+		"hint": "Cards: flat cards, as before. Riser: solid nodes on white execution pipes, time running down, inputs on the upper belt and outputs on the lower; nothing turns to you. Each keeps its own places.",
+	},
 	NODE_FACING: {
 		"category": Category.EDITOR,
 		"group": &"cards",

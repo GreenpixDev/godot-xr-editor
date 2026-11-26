@@ -35,6 +35,10 @@ public:
 	godot::real_t intersect_ray(const godot::Vector3 &p_origin, const godot::Vector3 &p_direction, godot::real_t p_radius, godot::real_t p_maximum, godot::real_t p_margin);
 	/// How far along the curve the last [method intersect_ray] hit it, 0 at its start to 1 at its end, or -1.
 	godot::real_t get_hit_fraction() const;
+	/// The tube's radius in meters, [constant RADIUS] by default; a Riser's execution pipe is thicker.
+	/// A change lays the tube again at its next [method update_curve].
+	void set_radius(godot::real_t p_radius);
+	godot::real_t get_radius() const;
 
 protected:
 	static void _bind_methods();
@@ -48,6 +52,7 @@ private:
 	uint32_t normal_stride = 0;
 	bool built = false;
 	godot::real_t hit_fraction = -1.0f;
+	godot::real_t radius = RADIUS;
 	godot::Vector3 last_start;
 	godot::Vector3 last_start_direction;
 	godot::Vector3 last_end;

@@ -580,6 +580,46 @@ func _shot_collections(head: Vector3, host: Node3D) -> void:
 	features.path = saved_path
 
 
+## XRE_SHOT_ONLY=riser: the graph in Graph space Riser (docs/graph_3d_riser.md) from the head, then from
+## the front, the side, behind, 45° and above round the nodes' bounds, then each node close from two
+## sides and the corner between; the user's Graph space back at the end.
+func _shot_riser(head: Vector3) -> void:
+	var saved := _document.features.get_value(XREFeatureSettings.GRAPH_SPACE)
+	_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.RISER, false)
+	await _frames(10)
+	var canvas := _service.canvas
+	var cards := canvas.get("_cards") as Array
+	if cards.is_empty():
+		_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, saved, false)
+		return
+	var bounds := AABB((cards[0] as XREBlueprintCanvas.Card).node.global_position, Vector3.ZERO)
+	for card: XREBlueprintCanvas.Card in cards: bounds = bounds.merge(card.node.global_transform * card.bounds)
+	var center := bounds.get_center()
+	var reach := maxf(bounds.size.length() * 0.75, 0.6)
+	_look(head, center)
+	await _shot("40_riser_head")
+	var front := head - center
+	front.y = 0.0
+	front = front.normalized() if not front.is_zero_approx() else Vector3.BACK
+	for view: Array in [["41_riser_front", 0.0, 0.0], ["42_riser_side", PI * 0.5, 0.0], ["43_riser_back", PI, 0.0], ["44_riser_corner", PI * 0.25, 0.25], ["45_riser_top", 0.0, 1.4]]:
+		var turned := front.rotated(Vector3.UP, view[1] as float)
+		var eye := center + turned * reach * cos(view[2] as float) + Vector3.UP * reach * sin(view[2] as float)
+		_look(eye, center + Vector3(0.001, 0, 0) if (view[2] as float) > 1.0 else center)
+		await _frames(4)
+		await _shot(view[0] as String)
+	for index: int in mini(cards.size(), 6):
+		var card: XREBlueprintCanvas.Card = cards[index]
+		var at := card.node.global_position
+		for side: Array in [["a", 0.0], ["b", PI * 0.25], ["c", PI]]:
+			var eye := at + front.rotated(Vector3.UP, side[1] as float) * 0.32 + Vector3.UP * 0.05
+			_look(eye, at)
+			await _frames(4)
+			await _shot("46_riser_node_%d_%s" % [card.id, side[0]])
+	_look(head, center)
+	_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, saved, false)
+	await _frames(6)
+
+
 func _run() -> void:
 	# XRE_SHOT_SCENE names the scene to shoot in, for when the editor reopens another one.
 	var wanted := OS.get_environment("XRE_SHOT_SCENE")
@@ -645,8 +685,9 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
+			"riser": await _shot_riser(head)
 			"pins": await _shot_pins()
 			"probe": await _shot_probe(head, host)
 			"keyboard": await _shot_keyboard()

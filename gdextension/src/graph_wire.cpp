@@ -88,6 +88,9 @@ void XREGraphWire::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_point", "index"), &XREGraphWire::get_point);
 	ClassDB::bind_method(D_METHOD("intersect_ray", "origin", "direction", "radius", "maximum", "margin"), &XREGraphWire::intersect_ray, DEFVAL(0.0));
 	ClassDB::bind_method(D_METHOD("get_hit_fraction"), &XREGraphWire::get_hit_fraction);
+	ClassDB::bind_method(D_METHOD("set_radius", "radius"), &XREGraphWire::set_radius);
+	ClassDB::bind_method(D_METHOD("get_radius"), &XREGraphWire::get_radius);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius"), "set_radius", "get_radius");
 	BIND_CONSTANT(SAMPLES);
 	BIND_CONSTANT(SIDES);
 }
@@ -137,7 +140,7 @@ void XREGraphWire::update_curve(const Vector3 &p_start, const Vector3 &p_start_d
 		for (int k = 0; k < SIDES; k++) {
 			const real_t angle = real_t(Math::TAU) * real_t(k) / real_t(SIDES);
 			const Vector3 normal = side * std::cos(angle) + up * std::sin(angle);
-			const Vector3 vertex = point + normal * RADIUS;
+			const Vector3 vertex = point + normal * radius;
 			bounds.expand_to(vertex);
 			const int index = i * SIDES + k;
 			const float position[3] = { float(vertex.x), float(vertex.y), float(vertex.z) };
@@ -150,7 +153,7 @@ void XREGraphWire::update_curve(const Vector3 &p_start, const Vector3 &p_start_d
 			std::memcpy(bytes + normal_offset + index * normal_stride, packed, sizeof(packed));
 		}
 	}
-	set_custom_aabb(bounds.grow(RADIUS));
+	set_custom_aabb(bounds.grow(radius));
 	wire_mesh->surface_update_vertex_region(0, 0, vertex_bytes);
 }
 
@@ -164,8 +167,8 @@ real_t XREGraphWire::intersect_ray(const Vector3 &p_origin, const Vector3 &p_dir
 	const Transform3D inverse = get_global_transform().affine_inverse();
 	const Vector3 origin = inverse.xform(p_origin);
 	const Vector3 direction = inverse.basis.xform(p_direction);
-	const real_t radius = p_radius * direction.length() / p_direction.length();
-	if (!get_custom_aabb().grow(radius).intersects_segment(origin, origin + direction * p_maximum)) { return -1.0f; }
+	const real_t reach = p_radius * direction.length() / p_direction.length();
+	if (!get_custom_aabb().grow(reach).intersects_segment(origin, origin + direction * p_maximum)) { return -1.0f; }
 	const real_t along = direction.length_squared();
 	const real_t last = real_t(SAMPLES - 1);
 	real_t nearest = -1.0f;
@@ -184,7 +187,7 @@ real_t XREGraphWire::intersect_ray(const Vector3 &p_origin, const Vector3 &p_dir
 		real_t t = std::clamp((cross * s - direction.dot(offset)) / along, 0.0f, p_maximum);
 		if (span > 1e-12f) { s = std::clamp((cross * t + segment.dot(offset)) / span, 0.0f, 1.0f); }
 		const Vector3 gap = origin + direction * t - (start + segment * s);
-		if (gap.length_squared() > radius * radius) { continue; }
+		if (gap.length_squared() > reach * reach) { continue; }
 		if (nearest >= 0.0f && t >= nearest) { continue; }
 		nearest = t;
 		hit_fraction = (real_t(i) + s) / last;
@@ -193,5 +196,14 @@ real_t XREGraphWire::intersect_ray(const Vector3 &p_origin, const Vector3 &p_dir
 }
 
 real_t XREGraphWire::get_hit_fraction() const { return hit_fraction; }
+
+void XREGraphWire::set_radius(real_t p_radius) {
+	ERR_FAIL_COND(!(p_radius > 0.0f));
+	if (p_radius == radius) { return; }
+	radius = p_radius;
+	built = false;
+}
+
+real_t XREGraphWire::get_radius() const { return radius; }
 
 } // namespace xre
