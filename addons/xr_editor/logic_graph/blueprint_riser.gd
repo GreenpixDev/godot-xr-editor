@@ -101,6 +101,10 @@ class Pin:
 	var flag: Node3D
 	var cube: Node3D
 	var cube_width := 0.0
+	## The value's block as the card's token socket: a ray on it opens the value's input (item 6).
+	var socket: XREBlueprintCanvas.Socket
+	## The white ring of a pinned pin, at its foot.
+	var ring: MeshInstance3D
 	var input := false
 	## Its index among the node's inputs or outputs.
 	var index := 0
@@ -442,6 +446,18 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 				var value := XREBlueprintTokens.shown(params.get(key), key, XREBlueprintTokens.expression_of(block, key))
 				pin.cube = _add_cube(pin.root, value, color)
 				pin.cube_width = clampf(VALUE_MIN + value.length() * VALUE_PER_CHAR, VALUE_MIN, VALUE_MAX)
+				pin.socket = XREBlueprintCanvas.Socket.new()
+				pin.socket.kind = XREBlueprintCanvas.TOKEN
+				pin.socket.key = key
+				pin.socket.type = pin.type
+				pin.socket.port = index
+				pin.socket.value = params.get(key)
+				pin.socket.visual = pin.cube
+				pin.socket.text = pin.cube.get_child(2) as Label3D
+				card.sockets.append(pin.socket)
+			if pin.mode == Mode.BELT:
+				pin.ring = _part(pin.root, _mesh(&"lock", 0.0), Color.WHITE, Vector3.ZERO)
+				pin.ring.name = "Pinned"
 			var at := index if input else inputs.size() + index
 			card.ports[at] = pin.shape
 			if input: card.input_types[index] = pin.type
@@ -582,6 +598,13 @@ static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 				pin.flag.transform = Transform3D(upright, place.affine_inverse() * (place * Vector3(0, 0, length * 0.5) + Vector3(width, 0, 0)))
 	if pin.cube != null:
 		pin.cube.transform = Transform3D(upright, Vector3(0, 0, shape_at + pin.shape_radius + VALUE_GAP * 0.5 + (VALUE_HEIGHT if pin.mode == Mode.LEG else pin.cube_width) * 0.5))
+		if pin.socket != null:
+			pin.socket.center = place * pin.cube.position
+			# A box about it whichever way the pin turns.
+			pin.socket.size = Vector3(pin.cube_width * 1.42, VALUE_HEIGHT, pin.cube_width * 1.42)
+	if pin.ring != null:
+		pin.ring.visible = pin.pinned and pin.mode == Mode.BELT
+		pin.ring.transform = Transform3D(along, Vector3(0, 0, start + 0.004))
 	var point := place * Vector3(0, 0, shape_at)
 	var direction := place.basis * Vector3.BACK
 	var index := pin.index if pin.input else card.inputs.size() + pin.index
@@ -662,6 +685,13 @@ static func _mesh(kind: StringName, length: float) -> Mesh:
 			prism.radial_segments = 6
 			prism.rings = 1
 			mesh = prism
+		&"lock":
+			var lock := TorusMesh.new()
+			lock.inner_radius = 0.0037
+			lock.outer_radius = 0.0073
+			lock.rings = 16
+			lock.ring_segments = 6
+			mesh = lock
 		&"ring":
 			var torus := TorusMesh.new()
 			torus.inner_radius = r * 0.45

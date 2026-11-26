@@ -291,6 +291,8 @@ const PIPE_ARROW := 2.4
 const RISER_BOX_ASIDE := 0.2
 const ELBOW_LEAD := 0.03
 const ELBOW_SIDE := 0.085
+## A node let go nearer than this to a column's axis, horizontally, stands on it (item 6, proposal).
+const COLUMN_SNAP := 0.05
 const ARROW_LIMIT := 1024
 
 ## A socket of a card that is not one of its block's ports (D-052).
@@ -722,6 +724,10 @@ const MERGE_PRIORITY := 1000000
 ## distances at which its row labels (18 px), its title (21) and its level 2 title (42) are 0.3° high, and 0.85 of them.
 const LEVEL_OUT: Array[float] = [2.40, 2.80, 5.60]
 const LEVEL_BACK: Array[float] = [2.05, 2.40, 4.75]
+## A Riser node's (docs/graph_3d_riser.md, items 4 and 9, from its readability): level 1 past 1.2 m without
+## flags and values, level 2 past 1.6 m without its name, level 3 its silhouette in the distant mesh.
+const RISER_LEVEL_OUT: Array[float] = [1.20, 1.60, 5.60]
+const RISER_LEVEL_BACK: Array[float] = [1.05, 1.40, 4.75]
 ## How many cards change their level in a frame: each is merged again.
 const LEVEL_CHANGES := 6
 ## The children of a card a level 1 keeps: its face, its rim, its header band, icon and title.
@@ -1397,6 +1403,8 @@ func _lay_riser(graph: XREBlueprintGraph) -> void:
 
 ## The wires of each Riser node, by its block's id: its belts are laid from them alone.
 var _riser_wires: Dictionary[int, Array] = {}
+## The node whose free pins a wire being drawn turned to the hand ([method reach_pins]), -1 for none.
+var _reaching := -1
 
 
 ## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]): of every node, or of
@@ -1479,7 +1487,20 @@ func _refresh_pins(card: Card, block: Dictionary) -> void:
 ## [method commit_move] a card's: in the block's [constant XREBlueprintGraph.VR_SPACES], never its card's
 ## place. The first move keeps the layout: every node still where the layout put it gets that place too,
 ## so that the next layout moves none of them (a proposal; the author has not decided it).
-func _commit_riser(document: XREBlueprintDocument, ids: Array[int]) -> bool:
+func _commit_riser(document: XREBlueprintDocument, ids: Array[int], snap: bool = true) -> bool:
+	# Let go by a column, a node stands on its axis (item 6).
+	if snap and ids.size() == 1:
+		var moved := _find_card(ids[0])
+		var nearest: Card = null
+		var least := COLUMN_SNAP
+		# A column is of nodes with execution; the nearest axis wins.
+		for card: Card in _cards:
+			if card == moved or card.riser == null or card.riser.pure: continue
+			var gap := Vector2(card.node.position.x - moved.node.position.x, card.node.position.z - moved.node.position.z).length()
+			if gap < least:
+				least = gap
+				nearest = card
+		if nearest != null: moved.node.position = Vector3(nearest.node.position.x, moved.node.position.y, nearest.node.position.z)
 	var state := document.graph.snapshot()
 	for block: Dictionary in state["nodes"]:
 		var card := _find_card(int(block["id"]))
@@ -1489,6 +1510,183 @@ func _commit_riser(document: XREBlueprintDocument, ids: Array[int]) -> bool:
 		XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "position", card.node.position)
 		if not is_zero_approx(card.yaw): XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "yaw", card.yaw)
 	return document.perform(document.commit.bind("Move Blocks", state), &"vr_graph")
+
+
+## The pin of port [param port] of card [param id], an input's with [param input]; null for none.
+func _pin_of(id: int, port: int, input: bool) -> XREBlueprintRiser.Pin:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return null
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.input == input and pin.index == port: return pin
+	return null
+
+
+## Whether the pin of that port may be pinned: a belt's, with Belt ports Draw.io (item 3).
+func can_pin(id: int, port: int, input: bool) -> bool:
+	var pin := _pin_of(id, port, input)
+	return pin != null and pin.mode == XREBlueprintRiser.Mode.BELT and _belt_mode == XREFeatureSettings.DRAW_IO
+
+
+## The yaw of card [param id] about the vertical, its own (D-115; a Riser node's).
+func get_block_yaw(id: int) -> float:
+	var card := _find_card(id)
+	return card.yaw if card != null else 0.0
+
+
+## Its angle on its belt, in its node's axes; whether it is pinned.
+func pin_angle(id: int, port: int, input: bool) -> float:
+	var pin := _pin_of(id, port, input)
+	return pin.angle if pin != null else NAN
+
+
+func is_pinned(id: int, port: int, input: bool) -> bool:
+	var pin := _pin_of(id, port, input)
+	return pin != null and pin.pinned
+
+
+## Where along its belt the ray from [param origin] along [param direction] (global) points: the angle,
+## in the node's axes, of where it meets the belt's level, or of its nearest point to the node's axis.
+func belt_angle(id: int, input: bool, origin: Vector3, direction: Vector3) -> float:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return NAN
+	var to_card := (global_transform * card.node.transform).affine_inverse()
+	var from := to_card * origin
+	var along := to_card.basis * direction
+	var level := card.riser.upper if input else card.riser.lower
+	var point := from
+	if absf(along.y) > 0.001:
+		var t := (level - from.y) / along.y
+		if t > 0.0: point = from + along * t
+	else:
+		point = from + along * maxf(0.0, -from.dot(along) / along.length_squared())
+	return XRERiserBelts.angle_of(point)
+
+
+## Takes the pin of that port to [param angle] on its belt, pinned there for now: a slide's preview, as
+## [method preview_move] a card's.
+func preview_pin(id: int, port: int, input: bool, angle: float) -> void:
+	var pin := _pin_of(id, port, input)
+	if pin == null: return
+	_pick_version += 1
+	pin.pinned = true
+	pin.angle = angle
+	var card := _find_card(id)
+	XREBlueprintRiser.pose(card, card.riser, pin)
+	_lay_belt(card)
+	update_wires()
+
+
+## Commits the pin of that port pinned at [param angle] (radians, the node's axes) — or no longer pinned
+## with NAN — to the block's Riser place, as one step of the graph's history (item 3).
+func commit_pin(document: XREBlueprintDocument, id: int, port: int, input: bool, angle: float) -> bool:
+	var pin := _pin_of(id, port, input)
+	if pin == null: return false
+	_pick_version += 1
+	var state := document.graph.snapshot()
+	for block: Dictionary in state["nodes"]:
+		if block["id"] != id: continue
+		var pins := (XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary).duplicate()
+		if is_nan(angle): pins.erase(pin.key)
+		else: pins[pin.key] = snappedf(rad_to_deg(angle), 0.1)
+		XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "pins", pins)
+	return document.perform(document.commit.bind("Pin Port" if not is_nan(angle) else "Free Port", state), &"vr_graph")
+
+
+## Node turn (docs/graph_3d_inspect.md): turns the held node [param id] by [param turn] from its own
+## orientation, about the point [param local_contact] of it the hand holds at [param contact] (global).
+func turn_held(id: int, turn: Basis, contact: Vector3, local_contact: Vector3) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return
+	_pick_version += 1
+	card.node.basis = turn * Basis(Vector3.UP, card.yaw)
+	card.node.global_position = contact - card.node.global_basis * local_contact
+	update_wires()
+
+
+## Node turn Stays: the held node keeps [param turn]'s turn about the vertical to the nearest 90°, for
+## its commit; the rest of the turn goes.
+func keep_turn(id: int, turn: Basis) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return
+	var forward := turn * Vector3.BACK
+	var yaw := atan2(forward.x, forward.z) if Vector2(forward.x, forward.z).length() > 0.01 else 0.0
+	card.yaw = wrapf(card.yaw + snappedf(yaw, PI * 0.5), -PI, PI)
+	_orient(card)
+	_lay_belts(card)
+
+
+## The nodes of the column of graph edge [param edge], an execution pipe (item 6): the nodes standing on its
+## two ends' axis, wired by execution, and their sources; empty when it is no Riser pipe.
+func column_of_edge(edge: int) -> Array[int]:
+	var ids: Array[int] = []
+	var wire := _find_wire(edge)
+	if not riser() or wire == null or wire.from == null or wire.to == null or wire.from.output_types[wire.from_port] != XREBlueprintGraph.EXEC: return ids
+	var axis := wire.from.node.position
+	var queue: Array[Card] = [wire.from]
+	while not queue.is_empty():
+		var card: Card = queue.pop_back()
+		if ids.has(card.id): continue
+		ids.append(card.id)
+		for other: Wire in _riser_wires.get(card.id, []):
+			for next: Card in [other.from, other.to]:
+				if next == null or ids.has(next.id): continue
+				var execution := other.from != null and other.from.output_types[other.from_port] == XREBlueprintGraph.EXEC
+				var on_axis := Vector2(next.node.position.x - axis.x, next.node.position.z - axis.z).length() < COLUMN_SNAP
+				# Along the pipe on the axis; a source of one of them wherever it stands.
+				if execution and on_axis or not execution and next == other.from: queue.append(next)
+	return ids
+
+
+## Turns the nodes [param ids], which stood at [param starts] with [param yaws], by [param angle] about the
+## vertical through [param axis] (the canvas's space): a column's turn's preview, as [method preview_group].
+func preview_column(ids: Array[int], starts: Array[Vector3], yaws: Array[float], axis: Vector3, angle: float) -> void:
+	_pick_version += 1
+	var turn := Basis(Vector3.UP, angle)
+	for index: int in ids.size():
+		var card := _find_card(ids[index])
+		if card == null: continue
+		var offset := starts[index] - axis
+		offset.y = 0.0
+		card.node.position = Vector3(axis.x, starts[index].y, axis.z) + turn * offset
+		card.yaw = wrapf(yaws[index] + angle, -PI, PI)
+		_orient(card)
+	_lay_belts()
+	update_wires()
+
+
+## Commits the places and yaws the nodes of [param ids] have now, as one step of the graph's history.
+func commit_column(document: XREBlueprintDocument, ids: Array[int]) -> bool:
+	_pick_version += 1
+	return _commit_riser(document, ids, false)
+
+
+## While a wire is drawn, the free pins of [param id]'s belt on the side the wire goes into turn to
+## [param point] (the hand's, the canvas's space), so a port behind the node is reached without turning it
+## (item 6); -1 gives the last node's pins back to their wires.
+func reach_pins(id: int, point: Vector3, inputs: bool) -> void:
+	if not riser(): return
+	if _reaching >= 0 and _reaching != id:
+		var last := _find_card(_reaching)
+		_reaching = -1
+		if last != null: _lay_belt(last)
+	var card := _find_card(id)
+	if card == null or card.riser == null: return
+	_reaching = id
+	var angle := XRERiserBelts.angle_of(card.node.transform.affine_inverse() * point)
+	if is_inf(angle): return
+	var moved := false
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.input != inputs or pin.pinned or pin.mode != XREBlueprintRiser.Mode.BELT: continue
+		var wired := false
+		for wire: Wire in _riser_wires.get(card.id, []):
+			if (wire.to == card and wire.to_port == pin.index) if inputs else (wire.from == card and wire.from_port == pin.index): wired = true
+		if wired: continue
+		if absf(angle_difference(pin.angle, angle)) <= BELT_STEP: continue
+		pin.angle = angle
+		moved = XREBlueprintRiser.pose(card, card.riser, pin) or moved
+	if moved:
+		_pick_version += 1
+		_merge_card(card)
 
 
 ## Makes [param card], new in [method rebuild], [param block]'s Riser node at its place in the space,
@@ -5144,6 +5342,8 @@ func show_socket_link(id: int, kind: int, end: Vector3) -> void:
 func hide_connection() -> void:
 	_pick_version += 1
 	_preview.visible = false
+	# The pins a wire turned to the hand go back to their wires.
+	if _reaching >= 0: reach_pins(-1, Vector3.ZERO, false)
 	highlight_ports(-1, false)
 
 
@@ -5353,8 +5553,11 @@ func _update_levels() -> void:
 		if card.held_frame >= frame - 1: continue
 		var distance := card.node.position.distance_to(head)
 		var level := card.level
-		while level < 3 and distance > LEVEL_OUT[level] * _detail_scale: level += 1
-		while level > 0 and distance < LEVEL_BACK[level - 1] * _detail_scale: level -= 1
+		# A Riser node's levels come nearer: its flags and values read to about 1 m, its name to 1.2 m.
+		var out := RISER_LEVEL_OUT if card.riser != null else LEVEL_OUT
+		var back := RISER_LEVEL_BACK if card.riser != null else LEVEL_BACK
+		while level < 3 and distance > out[level] * _detail_scale: level += 1
+		while level > 0 and distance < back[level - 1] * _detail_scale: level -= 1
 		if _selected.has(card.id): level = mini(level, 2)
 		if _compatible_type >= 0:
 			for index: int in card.ports.size():
@@ -5389,7 +5592,7 @@ func _set_level(card: Card, level: int) -> void:
 	_pick_version += 1
 	level_changes += 1
 	card.level = level
-	if level == 2 and card.plate == null: _make_plate(card)
+	if level == 2 and card.plate == null and card.riser == null: _make_plate(card)
 	if card.plate != null:
 		card.plate.visible = level == 2
 		for title: Label3D in card.plate_titles: title.visible = level == 2
@@ -5401,6 +5604,14 @@ func _set_level(card: Card, level: int) -> void:
 func _level_hidden(card: Card) -> Array[GeometryInstance3D]:
 	var hidden: Array[GeometryInstance3D] = []
 	if card.level == 0 or card.level == 3: return hidden
+	if card.riser != null:
+		# Level 1 without the pins' flags and values, level 2 without the name on the faces too.
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			for part: Node3D in [pin.flag, pin.cube]:
+				if part != null: for piece: Node in part.find_children("*", "GeometryInstance3D", true, false): hidden.append(piece as GeometryInstance3D)
+		if card.level == 2:
+			for name: Label3D in card.riser.faces: hidden.append(name)
+		return hidden
 	for child: Node in card.node.get_children():
 		if child.has_meta(XRECardMerge.MERGED) or child == card.plate or (child is Label3D and card.plate_titles.has(child as Label3D)): continue
 		var kept := child == card.mesh or child == card.frame or LEVEL_KEEPS.has(StringName(child.name))
@@ -5450,6 +5661,8 @@ func _make_plate(card: Card) -> void:
 
 
 func _plate_color(card: Card) -> Color:
+	# A Riser node's silhouette in its prism's colour.
+	if card.riser != null and card.normal is StandardMaterial3D: return (card.normal as StandardMaterial3D).albedo_color
 	var head := card.node.get_node_or_null(^"Head") as GeometryInstance3D
 	if head != null and head.material_override is ShaderMaterial:
 		var tint: Variant = (head.material_override as ShaderMaterial).get_shader_parameter(&"face_tint")
@@ -5538,6 +5751,10 @@ func distant_vertices() -> int:
 ## [param card]'s plate at level 3: its outline filled, flat, or its rectangle.
 static func _distant_plate(card: Card) -> Mesh:
 	if card.distant_plate != null: return card.distant_plate
+	# A Riser node's silhouette: its prism.
+	if card.riser != null:
+		card.distant_plate = shared_box(card.bounds.size)
+		return card.distant_plate
 	if card.outline.size() < 3:
 		var quad := QuadMesh.new()
 		quad.size = Vector2(card.width, card.height)

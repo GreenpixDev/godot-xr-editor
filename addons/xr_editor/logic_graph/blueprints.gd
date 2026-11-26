@@ -70,6 +70,8 @@ const KEYPAD_LEAD := 0.03
 const FAN_SPEED := 8.0
 ## How fast the stick tilted all the way turns a held card that doesn't face the head, in radians a second (D-115).
 const CARD_STICK_RATE := PI / 3.0
+## Riser: how far a pin must be slid along its belt to be pinned there; less, and a pinned one is freed.
+const PIN_SLIDE := deg_to_rad(5.0)
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
 		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE]
@@ -155,6 +157,25 @@ const _OPEN_NAMES: Dictionary[int, String] = {
 
 class Pointer:
 	var hand: XREHand
+	## Graph space Riser (docs/graph_3d_riser.md, item 6). The pin this hand's grip slides along its belt:
+	## its block, port and side, and the angle it is taken to; -1 for none.
+	var pin_block := -1
+	var pin_port := -1
+	var pin_input := false
+	var pin_angle := NAN
+	## Node turn: the hand that holds the node this hand's grip turns as a ball, where the hand was from the
+	## node's middle and the turn then; on the holding hand, the turn its node has now.
+	var turning: Pointer
+	var turn_from := Vector3.ZERO
+	var turn_start := Basis.IDENTITY
+	var turn := Basis.IDENTITY
+	## A pipe this hand's grip turns its column by: the column's nodes, their places and yaws then, its axis
+	## and the hand's angle about it then; empty for none.
+	var column: Array[int] = []
+	var column_starts: Array[Vector3] = []
+	var column_yaws: Array[float] = []
+	var column_axis := Vector3.ZERO
+	var column_from := 0.0
 	## The grip went down in empty space and is still held: with
 	## [constant XREFeatureSettings.SELECT_ADD] at [constant XREFeatureSettings.GRIP],
 	## the other hand adds blocks to the selection (D-122), as it adds scene objects (D-120).
@@ -2803,6 +2824,87 @@ func set_logic_mode(enabled: bool) -> void:
 	changed.emit()
 
 
+## Graph space Riser's own gestures (docs/graph_3d_riser.md, item 6), true while one has [param pointer]'s
+## hand: a pin slid along its belt to pin it (let go where it was taken, a pinned one is freed); the node
+## the other hand holds turned as a ball by this hand's grip (Node turn); a column turned about its axis by
+## the grip on its pipe.
+func _update_riser_hand(pointer: Pointer) -> bool:
+	var hand := pointer.hand
+	var origin := hand.global_position
+	var direction := -hand.global_basis.z.normalized()
+	if pointer.pin_block >= 0:
+		if hand.grip_held and hand.get_has_tracking_data():
+			var angle := canvas.belt_angle(pointer.pin_block, pointer.pin_input, origin, direction)
+			var start := canvas.pin_angle(pointer.pin_block, pointer.pin_port, pointer.pin_input)
+			if not is_nan(angle) and not is_inf(angle) and (not is_nan(pointer.pin_angle) or absf(angle_difference(start, angle)) > PIN_SLIDE):
+				pointer.pin_angle = angle
+				canvas.preview_pin(pointer.pin_block, pointer.pin_port, pointer.pin_input, angle)
+			hand.show_ray(0.5, true)
+			return true
+		if not is_nan(pointer.pin_angle): canvas.commit_pin(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, pointer.pin_angle)
+		elif canvas.is_pinned(pointer.pin_block, pointer.pin_port, pointer.pin_input): canvas.commit_pin(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, NAN)
+		pointer.pin_block = -1
+		hand.unclaim(self)
+		return true
+	if pointer.turning != null:
+		var holder := pointer.turning
+		if not hand.grip_held or holder.block < 0 or holder.held == null or not hand.get_has_tracking_data():
+			pointer.turning = null
+			hand.unclaim(self)
+			return true
+		var center := canvas.to_global(canvas.get_block_position(holder.block))
+		var now := hand.global_position - center
+		if now.length() > 0.01 and pointer.turn_from.length() > 0.01:
+			holder.turn = Basis(Quaternion(pointer.turn_from.normalized(), now.normalized())) * pointer.turn_start
+		hand.hide_ray()
+		return true
+	if not pointer.column.is_empty():
+		if hand.grip_held and hand.get_has_tracking_data():
+			canvas.preview_column(pointer.column, pointer.column_starts, pointer.column_yaws, pointer.column_axis, _column_angle(pointer) - pointer.column_from)
+			return true
+		canvas.commit_column(blueprint, pointer.column)
+		pointer.column.clear()
+		hand.unclaim(self)
+		return true
+	if not hand.grip_pressed or not canvas.riser() or not _workspace.visible or not hand.is_free_for(self): return false
+	for other: Pointer in _pointers:
+		if other == pointer or other.held != canvas or other.block < 0: continue
+		pointer.turning = other
+		pointer.turn_from = hand.global_position - canvas.to_global(canvas.get_block_position(other.block))
+		pointer.turn_start = other.turn
+		hand.claim(self)
+		return true
+	if canvas.intersect_ray(origin, direction, 5.0) >= 0 and canvas.get_hit_id() < 0 and canvas.get_hit_wire() >= 0:
+		var column := canvas.column_of_edge(canvas.get_hit_wire())
+		if column.is_empty(): return false
+		pointer.column = column
+		pointer.column_starts.clear()
+		pointer.column_yaws.clear()
+		for id: int in column:
+			pointer.column_starts.append(canvas.get_block_position(id))
+			pointer.column_yaws.append(canvas.get_block_yaw(id))
+		pointer.column_axis = canvas.get_block_position(column[0])
+		pointer.column_from = _column_angle(pointer)
+		hand.claim(self)
+		return true
+	return false
+
+
+## The angle of [param pointer]'s hand about its column's axis, in the canvas's space.
+func _column_angle(pointer: Pointer) -> float:
+	var at := canvas.to_local(pointer.hand.global_position) - pointer.column_axis
+	return atan2(at.x, at.z)
+
+
+## Takes the pin of port [param port] of block [param id] ([param input] side) in [param pointer]'s grip.
+func _start_pin(pointer: Pointer, id: int, port: int, input: bool) -> void:
+	pointer.pin_block = id
+	pointer.pin_port = port
+	pointer.pin_input = input
+	pointer.pin_angle = NAN
+	pointer.hand.claim(self)
+
+
 func _update_pointer(pointer: Pointer, delta: float) -> void:
 	var hand := pointer.hand
 	if not hand.grip_held or not hand.is_free_for(self): pointer.adding = false
@@ -2816,6 +2918,7 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 	if pointer.bend_edge >= 0:
 		_update_bend(pointer)
 		return
+	if _update_riser_hand(pointer): return
 	if pointer.carried != null:
 		_update_carried(pointer)
 		return
@@ -2852,6 +2955,8 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 					# The stick turns the card too, about four steps of 15° a second at full tilt, right clockwise.
 					if hand.is_stick_free_for(self): pointer.stick_turn -= XREPanels._tilt(hand.get_vector2(&"primary").x) * CARD_STICK_RATE * delta
 					canvas.preview_grab(pointer.block, contact, pointer.grab_point, _rig.camera.global_position, _wrist_twist(pointer) + pointer.stick_turn)
+					# Riser: the other hand may be turning it to look at it (Node turn).
+					if canvas.riser() and pointer.turn != Basis.IDENTITY: canvas.turn_held(pointer.block, pointer.turn, contact, pointer.grab_point)
 					# The other selected cards go along by the same shift (D-122).
 					if not pointer.group.is_empty():
 						canvas.preview_group(pointer.group, pointer.group_starts, canvas.get_block_position(pointer.block) - pointer.before.origin)
@@ -3248,6 +3353,11 @@ func _finish_hold(pointer: Pointer, commit: bool) -> void:
 			canvas.preview_transform(pointer.block, pointer.before)
 			canvas.preview_group(pointer.group, pointer.group_starts, Vector3.ZERO)
 	elif pointer.block >= 0:
+		# Riser, Node turn: let go, a node turned in the hands turns back (Returns) or stays at the nearest
+		# 90° about the vertical (Stays), in one step of the history with its move.
+		if commit and canvas.riser() and pointer.turn != Basis.IDENTITY and _document.features.get_value(XREFeatureSettings.NODE_TURN) == XREFeatureSettings.STAYS:
+			canvas.keep_turn(pointer.block, pointer.turn)
+		pointer.turn = Basis.IDENTITY
 		if commit: canvas.commit_move(blueprint, pointer.block)
 		else: canvas.preview_transform(pointer.block, pointer.before)
 	elif not pointer.box.is_empty():
@@ -4479,6 +4589,8 @@ func _point_at_card(pointer: Pointer, origin: Vector3, direction: Vector3, hit: 
 	var right := hand == _rig.right_hand
 	# The card is in focus wherever on it the ray is; a port or a detail grows over that (D-072).
 	pointer.focus = id
+	# Riser: a wire drawn to a node turns its free pins on the far side to the hand (item 6).
+	if _pending_id >= 0 and hand == _pending_hand: canvas.reach_pins(id, canvas.to_local(origin + direction * hit), not _pending_input)
 	if pointer.brushing: _brush_block(pointer, id)
 	canvas.hover_actions(id, canvas.get_hit_plus(), canvas.get_hit_delete(), right, canvas.get_hit_port(), canvas.get_hit_input(), canvas.get_hit_edge() if _pending_id < 0 else -1, false, canvas.get_hit_copy(), canvas.get_hit_swap(),
 			canvas.get_hit_pin_plus(), canvas.get_hit_pin_mark(), canvas.get_hit_pin_row(), canvas.get_hit_open(), canvas.get_hit_pure())
@@ -4511,7 +4623,10 @@ func _point_at_card(pointer: Pointer, origin: Vector3, direction: Vector3, hit: 
 		if hand.trigger_pressed: _connect_member_link(id)
 		return
 	if hand.grip_pressed:
-		if token and _value_mode() != XREFeatureSettings.WINDOW:
+		# Riser: a value's block stays on its pin; a pin of a belt slides along it to be pinned (item 6).
+		if canvas.riser() and canvas.get_hit_port() >= 0 and canvas.can_pin(id, canvas.get_hit_port(), canvas.get_hit_input()):
+			_start_pin(pointer, id, canvas.get_hit_port(), canvas.get_hit_input())
+		elif token and _value_mode() != XREFeatureSettings.WINDOW and not canvas.riser():
 			_carry(pointer, canvas.token_value(id, key), key, id, false)
 		elif not link.is_empty(): _carry_link(pointer, _link_value(link, canvas.get_hit_link_value()), link)
 		else: _start_hold(pointer, canvas, id, origin + direction * hit)

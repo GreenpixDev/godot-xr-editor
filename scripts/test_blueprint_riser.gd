@@ -37,10 +37,15 @@ func _run() -> void:
 	_check(doc.open_graph("res://benchmarks/blueprint_door.tres"), "the door's graph opens")
 	_canvas = XREBlueprintCanvas.new()
 	root.add_child(_canvas)
+	# The settings' defaults, as the editor gives them: values on pins (Plugs).
+	var s := XREFeatureSettings
+	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
 	_test_cards(doc)
 	_test_riser(doc)
 	_test_move(doc)
 	_test_variants(doc)
+	_test_gestures(doc)
+	_test_levels(doc)
 	_test_back_to_cards(doc)
 	_canvas.queue_free()
 	print("test_blueprint_riser: %d of %d checks failed" % [_failures, _checks])
@@ -177,10 +182,12 @@ func _test_move(doc: XREBlueprintDocument) -> void:
 	var start := event.node.position
 	var cards_before: Array[Vector2] = []
 	for block: Dictionary in doc.graph.nodes: cards_before.append(block["position"])
-	_canvas.preview_move(event.id, start + Vector3(0.2, 0, 0))
+	# Clear of every column, so that it stands where it is let go.
+	var away := Vector3(0.6, 0, 0.4)
+	_canvas.preview_move(event.id, start + away)
 	_check(_canvas.commit_move(doc, event.id), "a Riser move commits")
 	var moved := XREBlueprintGraph.space_place(doc.graph.find_node(event.id), XREBlueprintGraph.RISER_SPACE)
-	_check(moved.get("position") is Vector3 and (moved["position"] as Vector3).is_equal_approx(start + Vector3(0.2, 0, 0)), "it keeps its Riser place")
+	_check(moved.get("position") is Vector3 and (moved["position"] as Vector3).is_equal_approx(start + away), "it keeps its Riser place")
 	var all_placed := true
 	var cards_same := true
 	for index: int in doc.graph.nodes.size():
@@ -189,7 +196,7 @@ func _test_move(doc: XREBlueprintDocument) -> void:
 		if block["position"] != cards_before[index]: cards_same = false
 	_check(all_placed, "the first move keeps the layout of the others")
 	_check(cards_same, "a Riser move changes no card's place")
-	_check(_canvas.sync_placement(doc.graph) and _card(event.id).node.position.is_equal_approx(start + Vector3(0.2, 0, 0)), "the canvas shows the place without a rebuild")
+	_check(_canvas.sync_placement(doc.graph) and _card(event.id).node.position.is_equal_approx(start + away), "the canvas shows the place without a rebuild")
 	doc.undo()
 	_check(not doc.graph.find_node(event.id).has(XREBlueprintGraph.VR_SPACES), "undo takes the move back as one step")
 	_canvas.sync_placement(doc.graph)
@@ -276,6 +283,116 @@ func _test_variants(doc: XREBlueprintDocument) -> void:
 		if card.riser.pure and card.riser.legs: pure = card
 	_check(pure != null and _canvas.port_direction(pure.id, false, 0).is_equal_approx(Vector3.DOWN), "Square with legs: the result is a leg down")
 	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+
+
+## The gestures of item 6 as the canvas does them: pin and free a pin, snap to a column, turn a column,
+## turn a node in the hands (Node turn), turn free pins to a wire, a value's block under the ray.
+func _test_gestures(doc: XREBlueprintDocument) -> void:
+	_canvas.rebuild(doc.graph)
+	var set_card := set_card_of(doc)
+	# A belt's pin: slid and pinned, a white ring at its foot; freed again.
+	var port := -1
+	for pin: XREBlueprintRiser.Pin in set_card.riser.pins:
+		if pin.input and pin.mode == XREBlueprintRiser.Mode.BELT: port = pin.index
+	_check(port >= 0 and _canvas.can_pin(set_card.id, port, true), "a belt's pin can be pinned")
+	_canvas.preview_pin(set_card.id, port, true, 1.0)
+	_check(_canvas.commit_pin(doc, set_card.id, port, true, 1.0), "pinning commits")
+	var pins: Dictionary = XREBlueprintGraph.space_place(doc.graph.find_node(set_card.id), XREBlueprintGraph.RISER_SPACE).get("pins", {})
+	_check(pins.size() == 1 and is_equal_approx(float(pins.values()[0]), snappedf(rad_to_deg(1.0), 0.1)), "the block keeps its pin's angle in degrees")
+	_canvas.rebuild(doc.graph)
+	set_card = set_card_of(doc)
+	var pinned: XREBlueprintRiser.Pin = null
+	for pin: XREBlueprintRiser.Pin in set_card.riser.pins:
+		if pin.input and pin.index == port: pinned = pin
+	_check(pinned.pinned and is_equal_approx(pinned.angle, deg_to_rad(snappedf(rad_to_deg(1.0), 0.1))) and pinned.ring.visible, "rebuilt, it stays pinned, with its ring")
+	_check(_canvas.commit_pin(doc, set_card.id, port, true, NAN), "freeing commits")
+	_check(not XREBlueprintGraph.space_place(doc.graph.find_node(set_card.id), XREBlueprintGraph.RISER_SPACE).has("pins")
+			or (XREBlueprintGraph.space_place(doc.graph.find_node(set_card.id), XREBlueprintGraph.RISER_SPACE)["pins"] as Dictionary).is_empty(), "freed, its angle is gone")
+	doc.undo()
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	# A value's block is the card's token: the ray on it opens its input.
+	var tokens := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		for socket: XREBlueprintCanvas.Socket in card.sockets:
+			if socket.kind == XREBlueprintCanvas.TOKEN and socket.visual != null:
+				tokens += 1
+				var center := card.node.transform * socket.center
+				_canvas.intersect_ray(_canvas.to_global(center + Vector3(0, 0.3, 0)), Vector3.DOWN, 0.6)
+				_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_socket() >= 0, "the ray on a value's block picks its token")
+				break
+		if tokens > 0: break
+	_check(tokens > 0, "a value set on a node has its block as a token")
+	# Let go 4 cm off a column's axis, a node stands on it.
+	set_card = set_card_of(doc)
+	var other: XREBlueprintCanvas.Card = null
+	for card: XREBlueprintCanvas.Card in _cards():
+		if card != set_card and card.riser != null and not card.riser.pure: other = card
+	_canvas.preview_move(set_card.id, other.node.position + Vector3(0.04, 0.2, 0))
+	_canvas.commit_move(doc, set_card.id)
+	var kept: Vector3 = XREBlueprintGraph.space_place(doc.graph.find_node(set_card.id), XREBlueprintGraph.RISER_SPACE)["position"]
+	_check(is_equal_approx(kept.x, other.node.position.x) and is_equal_approx(kept.z, other.node.position.z),
+			"let go by a column, it stands on its axis: %s by %s" % [kept, other.node.position])
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	# A column turned about its axis by its pipe: its nodes and their sources go round, one step.
+	var pipe := -1
+	for index: int in doc.graph.edges.size():
+		var from := _card(int(doc.graph.edges[index]["from"]))
+		if from != null and from.output_types[int(doc.graph.edges[index]["from_port"])] == XREBlueprintGraph.EXEC: pipe = index
+	var column := _canvas.column_of_edge(pipe)
+	_check(column.size() >= 2, "a pipe's column has its nodes: %d" % column.size())
+	var starts: Array[Vector3] = []
+	var yaws: Array[float] = []
+	for id: int in column:
+		starts.append(_canvas.get_block_position(id))
+		yaws.append(_canvas.get_block_yaw(id))
+	_canvas.preview_column(column, starts, yaws, starts[0], PI * 0.5)
+	_check(is_equal_approx(_canvas.get_block_yaw(column[0]), wrapf(yaws[0] + PI * 0.5, -PI, PI)), "the column turns its nodes")
+	_check(_canvas.commit_column(doc, column) and is_equal_approx(float(XREBlueprintGraph.space_place(doc.graph.find_node(column[0]), XREBlueprintGraph.RISER_SPACE).get("yaw", 0.0)), wrapf(yaws[0] + PI * 0.5, -PI, PI)),
+			"and keeps their yaws as one step")
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	# Node turn: turned in the hands; Stays keeps the turn about the vertical to the nearest 90°.
+	set_card = set_card_of(doc)
+	var contact := _canvas.to_global(set_card.node.position)
+	_canvas.turn_held(set_card.id, Basis(Vector3.UP, 1.4) * Basis(Vector3.RIGHT, 0.5), contact, Vector3.ZERO)
+	_check(not set_card.node.basis.is_equal_approx(Basis.IDENTITY), "a node turns in the hands")
+	_canvas.keep_turn(set_card.id, Basis(Vector3.UP, 1.4) * Basis(Vector3.RIGHT, 0.5))
+	_check(is_equal_approx(set_card.yaw, PI * 0.5) and set_card.node.basis.is_equal_approx(Basis(Vector3.UP, PI * 0.5)), "Stays: to the nearest 90° about the vertical, upright")
+	_canvas.rebuild(doc.graph)
+	# A wire drawn to a node turns its free pins to the hand, and gives them back.
+	set_card = set_card_of(doc)
+	var free: XREBlueprintRiser.Pin = null
+	for pin: XREBlueprintRiser.Pin in set_card.riser.pins:
+		if pin.input and pin.mode == XREBlueprintRiser.Mode.BELT and pin.cube != null: free = pin
+	if free != null:
+		var before := free.angle
+		var hand := set_card.node.position + Vector3(sin(before + 2.0), 0, cos(before + 2.0)) * 0.3
+		_canvas.reach_pins(set_card.id, hand, true)
+		_check(absf(angle_difference(free.angle, before + 2.0)) < 0.05, "a free pin turns to the hand drawing a wire")
+		_canvas.hide_connection()
+		_check(absf(angle_difference(free.angle, before)) < 0.05, "and back to its place when the wire ends")
+
+
+## Graph detail By distance on Riser nodes (item 9): flags and values go past 1.2 m, the name past 1.6 m, the
+## node into the distant mesh past 5.6 m.
+func _test_levels(doc: XREBlueprintDocument) -> void:
+	_canvas.set_detail(XREFeatureSettings.BY_DISTANCE, XREFeatureSettings.NORMAL)
+	_canvas.rebuild(doc.graph)
+	var card := set_card_of(doc)
+	var flag: XREBlueprintRiser.Pin = null
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.flag != null and pin.mode == XREBlueprintRiser.Mode.BELT: flag = pin
+	for step: Array in [[0.5, 0], [1.4, 1], [1.9, 2], [7.0, 3], [0.5, 0]]:
+		_canvas.face_user(_canvas.to_global(card.node.position + Vector3(0, 0, step[0] as float)))
+		_canvas.settle_levels()
+		_check(_canvas.get_level(card.id) == step[1], "at %.1f m the node is at level %d: %d" % [step[0], step[1], _canvas.get_level(card.id)])
+	_canvas.face_user(_canvas.to_global(card.node.position + Vector3(0, 0, 1.4)))
+	_canvas.settle_levels()
+	var hidden := (_canvas.call("_level_hidden", card) as Array)
+	_check(flag != null and hidden.has(flag.flag.get_child(0)) and not hidden.has(card.riser.faces[0]), "level 1 hides the flags, not the name")
+	_canvas.set_detail(XREFeatureSettings.FULL, XREFeatureSettings.NORMAL)
 
 
 func set_card_of(doc: XREBlueprintDocument) -> XREBlueprintCanvas.Card:

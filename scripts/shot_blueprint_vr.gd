@@ -615,6 +615,25 @@ func _shot_riser(head: Vector3) -> void:
 			_look(eye, at)
 			await _frames(4)
 			await _shot("46_riser_node_%d_%s" % [card.id, side[0]])
+	# Each value of Riser's variants (item 8), from the corner 45° and close to a node they change.
+	for key: StringName in [XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT, XREFeatureSettings.BELT_PORTS]:
+		var before := _document.features.get_value(key)
+		for value: StringName in XREFeatureSettings.get_values(key):
+			_document.features.set_value(key, value, false)
+			await _frames(8)
+			var eye := center + front.rotated(Vector3.UP, PI * 0.25) * reach + Vector3.UP * reach * 0.25
+			_look(eye, center)
+			await _shot("47_riser_%s_%s" % [key, value])
+			if key in [XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE]:
+				var near := canvas.get("_cards") as Array
+				var shown: XREBlueprintCanvas.Card = null
+				for card: XREBlueprintCanvas.Card in near:
+					if card.riser != null and (card.riser.pure == (key == XREFeatureSettings.PURE_SHAPE)): shown = card
+				if shown != null:
+					_look(shown.node.global_position + front.rotated(Vector3.UP, PI * 0.2) * 0.3 + Vector3.UP * 0.06, shown.node.global_position)
+					await _shot("47_riser_%s_%s_near" % [key, value])
+		_document.features.set_value(key, before, false)
+		await _frames(6)
 	_look(head, center)
 	_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, saved, false)
 	await _frames(6)
