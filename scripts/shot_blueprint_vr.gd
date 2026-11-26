@@ -278,6 +278,103 @@ func _stats() -> void:
 		_viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)])
 
 
+## Draw calls of the view now, after a few frames.
+func _draw_calls() -> int:
+	await _frames(4)
+	await RenderingServer.frame_post_draw
+	return _viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+
+
+## XRE_SHOT_ONLY=numbers (D-176): a Delay's seconds on the drums in 3D, flat
+## and on the clock face, close and from the side; a signed number with its
+## sign drum; a lit drum and ±; the drums for a vector's component and a 3D
+## color's channel; the view's draw calls with the input closed and open. The
+## user's settings back after.
+func _shot_numbers(head: Vector3, host: Node3D) -> void:
+	var features := _document.features
+	var saved := {}
+	for key: StringName in [XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.COLOR_INPUT]: saved[key] = features.get_value(key)
+	features.set_value(XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.PLUGS)
+	_service.add_block("delay")
+	await _frames(6)
+	var delay: int = _service.blueprint.graph.nodes.back()["id"]
+	_service.call("_set_token", delay, "seconds", 1.5, "Set Token")
+	await _frames(6)
+	var number := _service.get("_number") as XREBlueprintNumberInput
+	var token := _service.canvas.token_transform(delay, "seconds").origin
+	var front := _card_of(delay).node.global_basis.z.normalized()
+	var eye := token + front * 0.45 + Vector3(0.03, 0.12, 0.0)
+	for mode: StringName in [XREFeatureSettings.DRUMS, XREFeatureSettings.FLAT_DRUMS, XREFeatureSettings.CLOCK]:
+		features.set_value(XREFeatureSettings.NUMBER_INPUT, mode)
+		_look(eye, token + Vector3(0, 0.1, 0))
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		var closed := await _draw_calls()
+		_service.call("_open_number_token", delay, "seconds", "", 1.5)
+		var opened := await _draw_calls()
+		print("shot_blueprint_vr: draw calls %s: closed %d, open %d" % [mode, closed, opened])
+		await _shot("30_number_%s" % mode)
+		var middle := number.global_transform * Vector3(0, number.get_plate_middle(), 0)
+		_look(middle + number.global_basis.z * 0.28, middle)
+		await _shot("30b_number_%s_close" % mode)
+		# Under the ray: a drum lit (the clock: a place), then a +.
+		var lit := number.item_of_place(3)
+		_aim(number.global_transform * number.point_of(lit), number.global_basis.z.normalized())
+		await _shot("30c_number_%s_lit" % mode)
+		_aim(number.global_transform * number.point_of(number.item_of_button(XREBlueprintNumberInput.LEFT_ADD)), number.global_basis.z.normalized())
+		await _shot("30d_number_%s_plus" % mode)
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		if mode == XREFeatureSettings.DRUMS:
+			_look(middle + number.global_basis.x * 0.25 + number.global_basis.z * 0.12, middle)
+			await _shot("30e_number_drums_side")
+		_service.call("_end_number", false)
+		# A signed number: the sign's drum or cell first.
+		var pose := Transform3D(XREPanels.facing(token, head, Vector3.UP), token)
+		_service.call("_open_number", {"block": delay, "key": "seconds", "box": ""}, Transform3D(pose.basis, pose.origin + pose.basis.z * XREBlueprintTokenEditor.WIDGET_LEAD), -0.25, NAN)
+		middle = number.global_transform * Vector3(0, number.get_plate_middle(), 0)
+		_look(middle + number.global_basis.z * 0.3, middle)
+		await _shot("30f_number_%s_signed" % mode)
+		_service.call("_end_number", false)
+		# Opened on a number the graph hasn't: the token shows the graph's again.
+		_service.canvas.preview_token(delay, "seconds", 1.5)
+	# A vector's Y on the drums, where the keypad stood.
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.DRUMS)
+	_service.add_block("set_property")
+	await _frames(3)
+	var setter: int = _service.blueprint.graph.nodes.back()["id"]
+	_service.blueprint.choose_target(setter, host)
+	_service.call("_set_token", setter, "property", "position", "Set Token")
+	_service.call("_set_token", setter, "value", Vector3(1, 0.5, 0), "Set Token")
+	await _frames(3)
+	_look(head, host.global_position)
+	await _frames()
+	_service.call("_open_vector", setter, "value", "", Vector3(1, 0.5, 0))
+	await _frames(4)
+	_service.vector_panel.get_component_button(1).pressed.emit()
+	await _frames(4)
+	_look(head, number.global_position)
+	await _shot("31_vector_component_drums")
+	_service.call("_end_vector", false)
+	await _frames(3)
+	# A 3D color's R.
+	features.set_value(XREFeatureSettings.COLOR_INPUT, XREFeatureSettings.GLOBE)
+	_service.add_block("equals")
+	await _frames(4)
+	var equal: int = _service.blueprint.graph.nodes.back()["id"]
+	_service.call("_set_token", equal, "a", Color("3399e6"), "Set Token")
+	await _frames(4)
+	_look(head, host.global_position)
+	await _frames()
+	_service.call("_open_color", equal, "a", "", Color("3399e6"))
+	await _frames(6)
+	_service.color_panel.get_channel_button(0).pressed.emit()
+	await _frames(4)
+	_look(head, number.global_position)
+	await _shot("32_color_channel_drums")
+	_service.call("_end_color", false)
+	await _frames(3)
+	for key: StringName in saved: features.set_value(key, saved[key])
+
+
 ## The graph's own functions (docs/blueprint_functions.md): a call under the
 ## ray with its open button, the Functions window (D-148), then the body —
 ## Entry and Return, under the ray with their plus, the badge over the Entry,
@@ -645,8 +742,9 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "numbers"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
+			"numbers": await _shot_numbers(head, host)
 			"pins": await _shot_pins()
 			"probe": await _shot_probe(head, host)
 			"keyboard": await _shot_keyboard()

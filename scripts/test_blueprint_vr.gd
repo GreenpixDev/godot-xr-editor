@@ -30,7 +30,7 @@ var _saved_parameters: Dictionary[StringName, StringName] = {}
 var _saved_path := ""
 const PARAMETER_SETTINGS: Array[StringName] = [XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.TARGET_INPUT, XREFeatureSettings.ANIMATION_WAIT,
 		XREFeatureSettings.VARIABLE_INPUT, XREFeatureSettings.TOKEN_TRAY, XREFeatureSettings.SCENE_CREATE, XREFeatureSettings.CARD_PLUS, XREFeatureSettings.COLOR_INPUT, XREFeatureSettings.AXIS_SCALE,
-		XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS, XREFeatureSettings.LINK_PREVIEW, XREFeatureSettings.LINK_WIRES, XREFeatureSettings.LINK_CREATE, XREFeatureSettings.WIRE_BENDS,
+		XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.NUMBER_CARRY, XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS, XREFeatureSettings.LINK_PREVIEW, XREFeatureSettings.LINK_WIRES, XREFeatureSettings.LINK_CREATE, XREFeatureSettings.WIRE_BENDS,
 		XREFeatureSettings.OBJECT_SHORTCUT, XREFeatureSettings.AUTO_LINK, XREFeatureSettings.BLOCK_PALETTE, XREFeatureSettings.PALETTE_GROUPS, XREFeatureSettings.NEXT_SUGGESTIONS, XREFeatureSettings.BLOCK_COPY,
 		XREFeatureSettings.NODE_STYLE, XREFeatureSettings.NODE_SHRINK, XREFeatureSettings.NODE_HEADING, XREFeatureSettings.PORT_SHAPES, XREFeatureSettings.COMPOSITE_VALUES,
 		XREFeatureSettings.NODE_VOLUME, XREFeatureSettings.NODE_BACK, XREFeatureSettings.PIN_PLACE, XREFeatureSettings.CARD_MIRROR, XREFeatureSettings.SIGN_PORTS,
@@ -45,6 +45,7 @@ const BASELINE: Dictionary[StringName, StringName] = {
 	XREFeatureSettings.TOKEN_TRAY: XREFeatureSettings.OFF, XREFeatureSettings.SCENE_CREATE: XREFeatureSettings.OFF,
 	XREFeatureSettings.CARD_PLUS: XREFeatureSettings.SHOWN, XREFeatureSettings.COLOR_INPUT: XREFeatureSettings.PICKER,
 	XREFeatureSettings.AXIS_SCALE: XREFeatureSettings.AUTO, XREFeatureSettings.FOCUS: XREFeatureSettings.OFF,
+	XREFeatureSettings.NUMBER_INPUT: XREFeatureSettings.LINE, XREFeatureSettings.NUMBER_CARRY: XREFeatureSettings.OFF,
 	XREFeatureSettings.DEFOCUS: XREFeatureSettings.OFF, XREFeatureSettings.LINK_PREVIEW: XREFeatureSettings.OFF,
 	XREFeatureSettings.LINK_WIRES: XREFeatureSettings.OFF, XREFeatureSettings.LINK_CREATE: XREFeatureSettings.WIRE_BUTTON,
 	XREFeatureSettings.WIRE_BENDS: XREFeatureSettings.OFF, XREFeatureSettings.OBJECT_SHORTCUT: XREFeatureSettings.OFF,
@@ -388,6 +389,7 @@ func _run() -> void:
 	await _test_d066()
 	await _test_d068()
 	await _test_d069()
+	await _test_d176()
 	await _test_d072()
 	await _test_d074()
 	await _test_d078()
@@ -5458,6 +5460,305 @@ func _test_d069() -> void:
 	_check(is_equal_approx(editor.get_arrow_scale(), left), "let go, the scale stays as the stick left it")
 	editor.close()
 	editor.scale_mode = XREFeatureSettings.AUTO
+
+
+## The digits of [param places] as text, the sign as + or −.
+func _digits(places: XREBlueprintNumberPlaces) -> String:
+	var text := ""
+	for index: int in places.size():
+		if places.kinds[index] == XREBlueprintNumberPlaces.SIGN: text += "−" if places.digit(index) == 1 else "+"
+		else: text += str(places.digit(index))
+	return text
+
+
+## Settles [param places] as frames would, carrying: two seconds at 20 Hz.
+func _settle_places(places: XREBlueprintNumberPlaces) -> void:
+	for frame: int in 40:
+		places.settle(0.05, -1)
+		places.carries()
+
+
+## Settles the number input [param input] as frames would; whether it came to rest.
+func _settle_input(input: XREBlueprintNumberInput) -> bool:
+	for frame: int in 200:
+		input.tick(1.0 / 60.0)
+		if input.is_still(): return true
+	return false
+
+
+## The trigger pressed and let go on [param local], a point of [param input], straight from its front.
+func _click_input(input: XREBlueprintNumberInput, local: Vector3) -> int:
+	var origin := input.global_transform * (local + Vector3(0, 0, 0.4))
+	var direction := -input.global_basis.z.normalized()
+	var element := input.press(origin, direction)
+	input.release(origin, direction)
+	return element
+
+
+## D-176: the second way to set a number, after the approved concept
+## (https://claude.ai/artifact/DytZ4PCECwxp1f1Vqxcxi9): drums in 3D or flat, or
+## a clock face, values of Number input with the line first; places added and
+## taken off at both ends, carried as an odometer with Carry; a token's number
+## kept by ✓ as one edit, put back by ×, kept by a click away; a vector's
+## component and a 3D color's channel on the same input.
+func _test_d176() -> void:
+	var features := _document.features
+	_check(XREFeatureSettings.get_values(XREFeatureSettings.NUMBER_INPUT) == [XREFeatureSettings.LINE, XREFeatureSettings.DRUMS, XREFeatureSettings.FLAT_DRUMS, XREFeatureSettings.CLOCK]
+			and XREFeatureSettings.get_default(XREFeatureSettings.NUMBER_INPUT) == XREFeatureSettings.LINE and XREFeatureSettings.get_group(XREFeatureSettings.NUMBER_INPUT) == &"values",
+			"Number input: Line, the default, Drums 3D, Drums 2D or Clock face, among Values")
+	var saved := {}
+	for key: StringName in [XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.NUMBER_CARRY, XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.COLOR_INPUT]: saved[key] = features.get_value(key)
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.LINE)
+	_check(XREFeatureSettings.get_default(XREFeatureSettings.NUMBER_CARRY) == XREFeatureSettings.OFF and not features.is_active(XREFeatureSettings.NUMBER_CARRY), "Carry: Off by default, and only with drums or the clock face")
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.CLOCK)
+	_check(features.is_active(XREFeatureSettings.NUMBER_CARRY), "with the clock face Carry acts")
+
+	# The places, as the concept's script keeps them.
+	var places := XREBlueprintNumberPlaces.new()
+	places.setup(1.5, false)
+	_check(places.kinds == PackedInt32Array([1, 1, 1, 2, 2]) and _digits(places) == "00150" and places.value() is float and float(places.value()) == 1.5, "1.5 opens on three integer places and two fraction ones, no sign with a least: %s" % _digits(places))
+	_check(places.leading_zero(0) and places.leading_zero(1) and not places.leading_zero(2) and not places.leading_zero(3), "its leading zeros are dim, not its units")
+	places.setup(250, false)
+	_check(_digits(places) == "250" and places.value() is int and not places.leading_zero(0), "an integer has only integer places, its 2 not dim: %s" % _digits(places))
+	places.setup(3, true)
+	_check(_digits(places) == "+003" and places.value() is int and int(places.value()) == 3, "with no least, a sign place first: %s" % _digits(places))
+	places.setup(-0.25, true)
+	_check(_digits(places) == "−00025" and float(places.value()) == -0.25, "−0.25: %s → %s" % [_digits(places), places.value()])
+	places.setup(0.000025, true)
+	_check(_digits(places) == "+000000025" and float(places.value()) == 0.000025, "down to a millionth: %s" % _digits(places))
+	places.setup(1.73, false)
+	_check(float(places.value()) == 1.73, "the digits make the number exactly: %s" % places.value())
+	places.setup(1.5, false)
+	places.change(false, false)
+	places.change(false, false)
+	_check(places.count(XREBlueprintNumberPlaces.FRACTION) == 0 and float(places.value()) == 1.0 and not places.can_change(false, false) and places.can_change(false, true), "− on the right takes the fraction places off with their digits, all of them: %s" % places.value())
+	places.change(false, true)
+	_check(places.count(XREBlueprintNumberPlaces.FRACTION) == 1 and float(places.value()) == 1.0, "+ on the right brings a 0 place back")
+	for each: int in 6: places.change(true, true)
+	_check(places.count(XREBlueprintNumberPlaces.INTEGER) == 7 and not places.can_change(true, true), "seven integer places at most")
+	for each: int in 8: places.change(true, false)
+	_check(places.count(XREBlueprintNumberPlaces.INTEGER) == 1 and not places.can_change(true, false) and float(places.value()) == 1.0, "one at least, the units kept")
+	for each: int in 8: places.change(false, true)
+	_check(places.count(XREBlueprintNumberPlaces.FRACTION) == 6 and not places.can_change(false, true), "six fraction places at most, a millionth")
+	places.setup(3, false)
+	_check(not places.can_change(false, true), "an integer has no fraction places to add")
+	# Carry.
+	places.carry = true
+	places.setup(9, false)
+	places.step(2, 1)
+	_settle_places(places)
+	_check(places.value() == 10, "Carry On: 9 → 0 adds one to the tens: %s" % places.value())
+	places.setup(999, false)
+	places.step(2, 1)
+	_settle_places(places)
+	_check(places.value() == 1000 and places.size() == 4, "past the top place a new one: %s, %d places" % [places.value(), places.size()])
+	places.setup(10, false)
+	places.step(2, -1)
+	_settle_places(places)
+	_check(places.value() == 9, "0 → 9 takes one from the tens: %s" % places.value())
+	places.carry = false
+	places.setup(9, false)
+	places.step(2, 1)
+	_settle_places(places)
+	_check(places.value() == 0, "Carry Off: each place on its own, 9 → 0: %s" % places.value())
+
+	# Drums in 3D, the input alone.
+	var input := XREBlueprintNumberInput.new()
+	add_child(input)
+	input.open(Transform3D.IDENTITY, 1.5, XREFeatureSettings.DRUMS, 0.0)
+	var drawn := input.get_children().filter(func(child: Node) -> bool: return child is GeometryInstance3D and (child as GeometryInstance3D).visible)
+	_check(drawn.size() <= 4, "drawn in at most four calls: its parts, its drums, what lies over them, its help: %d" % drawn.size())
+	var units := input.item_of_place(2)
+	var origin := input.global_transform * (input.point_of(units) + Vector3(0, 0, 0.4))
+	var back := -input.global_basis.z.normalized()
+	_check(input.press(origin, back) == units and input.get_held() == 2, "the trigger on a drum holds it")
+	input.drag(origin + Vector3(0, XREBlueprintNumberInput.PITCH * 2.0, 0), back)
+	OS.delay_msec(120)
+	input.release(origin + Vector3(0, XREBlueprintNumberInput.PITCH * 2.0, 0), back)
+	_check(_settle_input(input) and is_equal_approx(float(input.get_value()), 3.5), "the ray two digits up, then rested: two digits more: %s" % input.get_value())
+	_click_input(input, input.digit_point(2, 1))
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 4.5), "a click on the digit under the frame turns the drum to it: %s" % input.get_value())
+	input.step(units, -1)
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 3.5), "the stick down, a step down: %s" % input.get_value())
+	input.press(origin, back)
+	input.drag(origin + Vector3(0, XREBlueprintNumberInput.PITCH * 0.5, 0), back)
+	input.drag(origin + Vector3(0, XREBlueprintNumberInput.PITCH * 1.5, 0), back)
+	input.release(origin + Vector3(0, XREBlueprintNumberInput.PITCH * 1.5, 0), back)
+	_check(input.places.speeds[2] > 1.0, "flung, a drum rolls on: %s digits a second" % input.places.speeds[2])
+	_check(_settle_input(input) and float(input.get_value()) == roundf(float(input.get_value()) * 10.0) / 10.0, "and stops on a digit: %s" % input.get_value())
+	input.reset()
+	_check(is_equal_approx(float(input.get_value()), 1.5), "× puts the places back: %s" % input.get_value())
+	_click_input(input, input.point_of(input.item_of_button(XREBlueprintNumberInput.RIGHT_REMOVE)))
+	_click_input(input, input.point_of(input.item_of_button(XREBlueprintNumberInput.RIGHT_REMOVE)))
+	_check(input.places.count(XREBlueprintNumberPlaces.FRACTION) == 0 and is_equal_approx(float(input.get_value()), 1.0), "− on the right twice: no fraction places, the point gone: %s" % input.get_value())
+	_click_input(input, input.point_of(input.item_of_button(XREBlueprintNumberInput.LEFT_ADD)))
+	_check(input.places.count(XREBlueprintNumberPlaces.INTEGER) == 4, "+ on the left: a place more")
+	_check(_click_input(input, input.point_of(XREBlueprintNumberInput.OK)) == XREBlueprintNumberInput.OK and _click_input(input, input.point_of(XREBlueprintNumberInput.CANCEL)) == XREBlueprintNumberInput.CANCEL
+			and _click_input(input, input.point_of(XREBlueprintNumberInput.KEYS)) == XREBlueprintNumberInput.KEYS, "✓ × ⌨ over the plate")
+	_check(input.point_of(XREBlueprintNumberInput.OK).y > input.get_plate_middle(), "the bar is over the plate, not under it on the token")
+	# Finer than a millionth and left as it was, the number isn't rounded.
+	input.open(Transform3D.IDENTITY, 0.1234567, XREFeatureSettings.DRUMS, NAN)
+	_check(float(input.get_value()) == 0.1234567, "a number finer than the places, left as it was, stays as it was: %s" % input.get_value())
+	# A least of 0.1: the number goes no lower.
+	input.open(Transform3D.IDENTITY, 0.5, XREFeatureSettings.DRUMS, 0.1)
+	input.step(input.item_of_place(3), -5)
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 0.1), "no lower than its least: %s" % input.get_value())
+	# Drums flat: a digit a pitch apart.
+	input.open(Transform3D.IDENTITY, 1.5, XREFeatureSettings.FLAT_DRUMS, 0.0)
+	_click_input(input, input.digit_point(2, 1))
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 2.5), "flat, a click on the digit under the band: %s" % input.get_value())
+	# The clock face: 1.73 by clicks 0, 0, 1, 7, 3.
+	input.open(Transform3D.IDENTITY, 1.5, XREFeatureSettings.CLOCK, 0.0)
+	_check(input.get_active() == 0, "the clock's frame on the first place")
+	for digit: int in [0, 0, 1, 7, 3]: _click_input(input, input.point_of(XREBlueprintNumberInput.DIAL, digit))
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 1.73) and input.get_active() == 4, "a digit clicked on the dial sets the place, the frame goes on: %s" % input.get_value())
+	_click_input(input, input.point_of(input.item_of_place(1)))
+	_check(input.get_active() == 1, "a click on a place takes the frame there")
+	input.open(Transform3D.IDENTITY, -0.25, XREFeatureSettings.CLOCK, NAN)
+	_check(input.get_active() == 1, "the frame starts after the sign")
+	_click_input(input, input.point_of(input.item_of_place(0)))
+	_settle_input(input)
+	_check(is_equal_approx(float(input.get_value()), 0.25), "a click on the sign turns it over: %s" % input.get_value())
+	# Carry on the drums, and a channel's three places to 255.
+	input.open(Transform3D.IDENTITY, 9, XREFeatureSettings.DRUMS, 0.0, true)
+	input.step(input.item_of_place(2), 1)
+	_settle_input(input)
+	_check(input.get_value() == 10, "with Carry the drums carry: %s" % input.get_value())
+	input.open(Transform3D.IDENTITY, 200, XREFeatureSettings.DRUMS, 0.0, false, 255.0, 3)
+	input.step(input.item_of_place(0), 1)
+	_settle_input(input)
+	_check(input.get_value() == 255 and not input.places.can_change(true, true), "a channel: three places, 255 at most: %s" % input.get_value())
+	input.close()
+	input.queue_free()
+
+	# A Delay's seconds in the graph: a click opens the drums, which stay.
+	features.set_value(XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.PUCKS)
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.DRUMS)
+	features.set_value(XREFeatureSettings.NUMBER_CARRY, XREFeatureSettings.OFF)
+	var history := _service.blueprint.history.get_version()
+	var graph := _service.blueprint.graph
+	var number := _service.get("_number") as XREBlueprintNumberInput
+	_service.add_block("delay")
+	await _frames()
+	var delay: int = graph.nodes.back()["id"]
+	var token := _service.canvas.token_transform(delay, "seconds").origin
+	var front := _card(delay).node.global_basis.z.normalized()
+	_check(str(_service.call("_token_hint", XREBlueprintTokens.NUMBER)) == "click: drums", "a number under the ray says a click opens the drums")
+	var rig_before := _rig.global_transform
+	_aim_from(token, front)
+	await _frames()
+	_right.set_input(&"trigger", 1.0)
+	await _frames()
+	_right.set_input(&"trigger", 0.0)
+	await _frames()
+	_check(number.is_open() and number.variant == XREFeatureSettings.DRUMS and number.places.count(XREBlueprintNumberPlaces.SIGN) == 0, "a click on a Delay's seconds opens the drums, no sign: it is never below 0")
+	var lead := (number.global_position - token).dot(front)
+	_check(absf(lead - XREBlueprintTokenEditor.WIDGET_LEAD) < 0.01, "6 cm before the token toward the head: %.3f" % lead)
+	var seconds := float(graph.find_node(delay)["params"]["seconds"])
+	var tenths := number.item_of_place(3)
+	_aim_from(number.global_transform * number.point_of(tenths), number.global_basis.z.normalized())
+	await _frames()
+	var stick_pointer := (_service.get("_pointers") as Array).filter(func(item: XREBlueprints.Pointer) -> bool: return item.hand == _rig.right_hand)[0] as XREBlueprints.Pointer
+	_check(number.pick(_rig.right_hand.global_position, -_rig.right_hand.global_basis.z.normalized()) == tenths, "the ray on the tenths' drum")
+	_right.set_input(&"primary", Vector2(0, 1))
+	for frame: int in 300:
+		await get_tree().process_frame
+		if not is_nan(number.places.targets[3]) or number.places.positions[3] != roundf(number.places.positions[3]): break
+	_check(stick_pointer.number_stick_claimed, "the stick is the input's while the ray is on it")
+	_right.set_input(&"primary", Vector2.ZERO)
+	for frame: int in 60:
+		await get_tree().process_frame
+		if number.is_still(): break
+	var stepped := float(number.get_value())
+	_check(stepped > seconds and _rig.global_transform.is_equal_approx(rig_before), "the stick ↑ on a drum steps it up, the user not turned: %s → %s" % [seconds, stepped])
+	_check(is_equal_approx(float(_service.canvas.token_value(delay, "seconds")), stepped) or float(graph.find_node(delay)["params"]["seconds"]) == seconds, "the token shows it, the graph not yet changed")
+	_aim_from(number.global_transform * number.point_of(XREBlueprintNumberInput.OK), number.global_basis.z.normalized())
+	await _frames()
+	_right.set_input(&"trigger", 1.0)
+	await _frames()
+	_right.set_input(&"trigger", 0.0)
+	await _frames()
+	_check(not number.is_open() and is_equal_approx(float(graph.find_node(delay)["params"]["seconds"]), stepped) and _service.blueprint.history.get_version() == history + 2, "✓ keeps it as one edit: %s" % graph.find_node(delay)["params"]["seconds"])
+	# × puts it back; a click away keeps it.
+	_service.call("_open_number_token", delay, "seconds", "", float(graph.find_node(delay)["params"]["seconds"]))
+	number.step(number.item_of_place(2), 2)
+	_settle_input(number)
+	_service.call("_preview_number")
+	var versions := _service.blueprint.history.get_version()
+	_service.call("_end_number", false)
+	_check(is_equal_approx(float(graph.find_node(delay)["params"]["seconds"]), stepped) and _service.blueprint.history.get_version() == versions, "× puts it back, nothing kept")
+	_service.call("_open_number_token", delay, "seconds", "", stepped)
+	number.step(number.item_of_place(2), 1)
+	_settle_input(number)
+	_aim_from(Vector3(-5, 0, 0), Vector3.BACK)
+	await _frames()
+	_right.set_input(&"trigger", 1.0)
+	await _frames()
+	_right.set_input(&"trigger", 0.0)
+	await _frames()
+	_check(not number.is_open() and is_equal_approx(float(graph.find_node(delay)["params"]["seconds"]), stepped + 1.0), "a click away keeps it, as ✓: %s" % graph.find_node(delay)["params"]["seconds"])
+	# Another value of the setting puts back the number open.
+	_service.call("_open_number_token", delay, "seconds", "", stepped + 1.0)
+	number.step(number.item_of_place(2), 1)
+	_settle_input(number)
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.CLOCK)
+	_check(not number.is_open() and is_equal_approx(float(graph.find_node(delay)["params"]["seconds"]), stepped + 1.0), "switched to the clock face, the drums close and put it back")
+	_service.call("_open_number_token", delay, "seconds", "", stepped + 1.0)
+	_check(number.is_open() and number.variant == XREFeatureSettings.CLOCK, "the next opens the clock face")
+	_service.call("_end_number", false)
+
+	# A vector's component in the Vector window, on the drums where the keypad stood.
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.DRUMS)
+	_service.add_block("set_property")
+	await _frames()
+	var setter: int = graph.nodes.back()["id"]
+	_service.blueprint.choose_target(setter, _host)
+	_service.call("_set_token", setter, "property", "position", "Set Token")
+	_service.call("_set_token", setter, "value", Vector3(1.0, 2.0, 3.0), "Set Token")
+	await _frames(3)
+	_service.call("_open_vector", setter, "value", "", Vector3(1.0, 2.0, 3.0))
+	await _frames(3)
+	_service.vector_panel.get_component_button(1).pressed.emit()
+	await _frames()
+	var keypad := _service.get("_keyboard") as XREVirtualKeyboard
+	_check(number.is_open() and not keypad.is_shown() and number.places.count(XREBlueprintNumberPlaces.SIGN) == 1 and is_equal_approx(float(number.get_value()), 2.0), "Y opens the drums on 2, with a sign, not the keypad")
+	number.step(number.item_of_place(3), 3)
+	_settle_input(number)
+	await _frames()
+	var edited: Variant = _edited()
+	_check(edited is Vector3 and is_equal_approx((edited as Vector3).y, 5.0) and is_equal_approx((edited as Vector3).x, 1.0), "the window's vector follows the drums: %s" % edited)
+	_service.vector_panel.get_done_button().pressed.emit()
+	await _frames(3)
+	_check(not number.is_open() and is_equal_approx((graph.find_node(setter)["params"]["value"] as Vector3).y, 5.0), "Done keeps the vector with Y from the drums: %s" % graph.find_node(setter)["params"]["value"])
+	# A 3D color's channel.
+	features.set_value(XREFeatureSettings.COLOR_INPUT, XREFeatureSettings.GLOBE)
+	_service.add_block("equals")
+	await _frames()
+	var equal: int = graph.nodes.back()["id"]
+	_service.call("_set_token", equal, "a", Color8(51, 153, 230), "Set Token")
+	await _frames(2)
+	_service.call("_open_color", equal, "a", "", Color8(51, 153, 230))
+	await _frames(3)
+	_service.color_panel.get_channel_button(0).pressed.emit()
+	await _frames()
+	_check(number.is_open() and number.get_value() == 51 and number.places.count(XREBlueprintNumberPlaces.INTEGER) == 3 and number.places.count(XREBlueprintNumberPlaces.SIGN) == 0, "R opens three places on 51, no sign")
+	number.step(number.item_of_place(0), 1)
+	_settle_input(number)
+	await _frames()
+	_service.call("_end_number", true)
+	_check(((_service.get("_value_edit") as Dictionary).get("value", Color.BLACK) as Color).r8 == 151, "✓ puts R 151 in the window")
+	_service.call("_end_color", false)
+	await _frames()
+
+	for key: StringName in saved: features.set_value(key, saved[key])
+	_aim_from(Vector3(-5, 0, 0), Vector3.BACK)
+	while _service.blueprint.history.get_version() > history: _service.blueprint.undo()
+	await _frames()
 
 
 ## D-072: what the ray is on is in focus — a card with its ports, details and
