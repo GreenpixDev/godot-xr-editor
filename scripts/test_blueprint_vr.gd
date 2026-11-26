@@ -5711,6 +5711,17 @@ func _test_d176() -> void:
 	_service.call("_open_number_token", delay, "seconds", "", stepped + 1.0)
 	_check(number.is_open() and number.variant == XREFeatureSettings.CLOCK, "the next opens the clock face")
 	_service.call("_end_number", false)
+	# A variable's box: the same input, its start value kept by ✓ as one edit.
+	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.DRUMS)
+	_check(_service.blueprint.add_variable("laps", 7, {"vr_position": Vector2(-400, 600)}), "a number variable")
+	await _frames()
+	_service.call("_open_number_token", -1, "", "laps", 7)
+	_check(number.is_open() and number.places.count(XREBlueprintNumberPlaces.SIGN) == 1 and number.places.count(XREBlueprintNumberPlaces.FRACTION) == 0, "a box's int opens with a sign and no fraction places")
+	number.step(number.item_of_place(3), 2)
+	_settle_input(number)
+	var box_version := _service.blueprint.history.get_version()
+	_service.call("_end_number", true)
+	_check(graph.find_variable("laps").get("value") == 9 and _service.blueprint.history.get_version() == box_version + 1, "✓ keeps the box's 9 as one edit: %s" % graph.find_variable("laps").get("value"))
 
 	# A vector's component in the Vector window, on the drums where the keypad stood.
 	features.set_value(XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.DRUMS)

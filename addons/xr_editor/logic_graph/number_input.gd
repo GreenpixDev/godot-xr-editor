@@ -67,6 +67,8 @@ const GLYPH_POINT := 12
 const GLYPH_TIMES := 13
 const GLYPH_CHECK := 14
 const GLYPH_KEYS := 15
+## The bar's glyphs: ⌨ × ✓.
+const BAR_GLYPHS: Array[int] = [GLYPH_KEYS, GLYPH_TIMES, GLYPH_CHECK]
 const ATLAS_CELL := Vector2i(128, 96)
 const ATLAS_COLUMNS := 4
 const ATLAS_FONT := 76
@@ -154,9 +156,15 @@ var _dirty := false
 var _base: MultiMeshInstance3D
 var _drums: MultiMeshInstance3D
 var _top: MultiMeshInstance3D
-var _buffers: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+## Their buffers, written in place; one part's floats before they go in.
+var _base_buffer := PackedFloat32Array()
+var _drum_buffer := PackedFloat32Array()
+var _top_buffer := PackedFloat32Array()
+var _part := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 var _counts := PackedInt32Array([0, 0, 0])
 var _counting := false
+## Every part is written, not only those that change: as the input is laid out.
+var _whole := true
 var _help: Label3D
 static var _atlas: Texture2D
 static var _material: ShaderMaterial
@@ -316,13 +324,25 @@ func _build() -> void:
 	_write()
 	_counting = false
 	for index: int in 3:
-		var instance := ([_base, _drums, _top] as Array[MultiMeshInstance3D])[index]
+		var instance := _instance(index)
 		if instance.multimesh.instance_count != _counts[index]:
 			instance.multimesh.instance_count = 0
 			instance.multimesh.instance_count = _counts[index]
-		_buffers[index].resize(_counts[index] * STRIDE)
 		instance.visible = _counts[index] > 0
+	_base_buffer.resize(_counts[0] * STRIDE)
+	_drum_buffer.resize(_counts[1] * STRIDE)
+	_top_buffer.resize(_counts[2] * STRIDE)
+	_whole = true
 	_write()
+	_whole = false
+
+
+## MultiMesh [param index]: 0 the plate, 1 the drums, 2 what lies over them.
+func _instance(index: int) -> MultiMeshInstance3D:
+	match index:
+		0: return _base
+		1: return _drums
+	return _top
 
 
 ## The row of [code][+][−] places [−][+][/code] (the right ones only for a
@@ -391,7 +411,7 @@ func point_of(element: int, digit: int = -1) -> Vector3:
 	if element == DIAL:
 		var angle := digit * DIGIT_ANGLE
 		return Vector3(MARK_RADIUS * sin(angle), _dial_y + MARK_RADIUS * cos(angle), _hit_z)
-	if element in [KEYS, CANCEL, OK]: return Vector3((element - CANCEL) * BAR_STEP, _bar_y, _hit_z)
+	if element >= KEYS and element <= OK: return Vector3((element - CANCEL) * BAR_STEP, _bar_y, _hit_z)
 	var y := _row_y if variant == XREFeatureSettings.CLOCK else _middle
 	return Vector3(_item_x[element], y, _hit_z)
 
@@ -450,7 +470,7 @@ func _element_at(point: Vector3, on: Vector3) -> int:
 
 
 func _bar_at(point: Vector3) -> int:
-	for button: int in [KEYS, CANCEL, OK]:
+	for button: int in range(KEYS, OK + 1):
 		if absf(point.x - (button - CANCEL) * BAR_STEP) < BAR_REACH: return button
 	return PLATE
 
@@ -468,7 +488,7 @@ func hover(element: int) -> void:
 ## until [method release]. Returns the element it was on.
 func press(origin: Vector3, direction: Vector3) -> int:
 	var element := pick(origin, direction)
-	if element < 0 or element >= PLATE or element in [KEYS, CANCEL, OK]: return element
+	if element < 0 or element >= PLATE or (element >= KEYS and element <= OK): return element
 	if element == DIAL:
 		if places.kinds[_active] == XREBlueprintNumberPlaces.SIGN: return element
 		_held = _active
@@ -694,20 +714,20 @@ func _write() -> void:
 	else: _write_drums()
 	_write_bar()
 	if _counting: return
-	for index: int in 3:
-		var instance := ([_base, _drums, _top] as Array[MultiMeshInstance3D])[index]
-		if _counts[index] > 0: RenderingServer.multimesh_set_buffer(instance.multimesh.get_rid(), _buffers[index])
+	if _counts[0] > 0: RenderingServer.multimesh_set_buffer(_base.multimesh.get_rid(), _base_buffer)
+	if _counts[1] > 0: RenderingServer.multimesh_set_buffer(_drums.multimesh.get_rid(), _drum_buffer)
+	if _counts[2] > 0: RenderingServer.multimesh_set_buffer(_top.multimesh.get_rid(), _top_buffer)
 
 
 func _write_drums() -> void:
 	var flat := variant == XREFeatureSettings.FLAT_DRUMS
-	_put(0, PART_PANEL, Vector3(0.0, _middle, 0.0), Vector2(_plate_width, _plate_height), 0.0, PANEL_FILL, 0.016)
-	if flat: _put(0, PART_RECT, Vector3(_inner_x, _middle, 0.0006), Vector2(_inner_width + 0.006, PITCH * 1.04), 0.0, BAND, 0.0)
+	if not _skip(0): _put(0, PART_PANEL, Vector3(0.0, _middle, 0.0), Vector2(_plate_width, _plate_height), 0.0, PANEL_FILL, 0.016)
+	if flat and not _skip(0): _put(0, PART_RECT, Vector3(_inner_x, _middle, 0.0006), Vector2(_inner_width + 0.006, PITCH * 1.04), 0.0, BAND, 0.0)
 	for item: int in _item_kinds.size():
 		var x := _item_x[item]
 		match _item_kinds[item]:
 			ITEM_POINT:
-				_put_glyph(0 if flat else 2, GLYPH_POINT, Vector3(x, _middle - PITCH * 0.05, 0.002 if flat else DRUM_RADIUS * 0.55), _glyph_height(PITCH, 0.95), POINT_COLOR)
+				_put_glyph(0 if flat else 2, GLYPH_POINT, Vector3(x, _middle - PITCH * 0.05, 0.002 if flat else DRUM_RADIUS * 0.55), _glyph_height(PITCH, 0.95), POINT_COLOR, true)
 			ITEM_BUTTON: _write_button(item, _middle)
 			ITEM_PLACE:
 				var index := _item_of[item]
@@ -717,18 +737,19 @@ func _write_drums() -> void:
 				var modulus := 2.0 if places.kinds[index] == XREBlueprintNumberPlaces.SIGN else 10.0
 				if flat: _put(0, PART_COLUMN, Vector3(x, _middle, 0.002), Vector2(DRUM_WIDTH, 5.0 * PITCH), 0.0, Color(1.0, 1.0, 1.0, light), places.positions[index], modulus, dim)
 				else: _put(1, PART_DRUM, Vector3(x, _middle, 0.001), Vector2.ONE, 0.0, Color(1.0, 1.0, 1.0, light), places.positions[index], modulus, dim)
-	if not flat: _put(2, PART_FRAME, Vector3(_inner_x, _middle, DRUM_RADIUS + 0.003), Vector2(_inner_width + 0.008, PITCH * 1.12), 0.0, Color(1.0, 1.0, 1.0, 0.85), PITCH * 1.12 * 18.0 / 96.0)
+	if not flat and not _skip(2): _put(2, PART_FRAME, Vector3(_inner_x, _middle, DRUM_RADIUS + 0.003), Vector2(_inner_width + 0.008, PITCH * 1.12), 0.0, Color(1.0, 1.0, 1.0, 0.85), PITCH * 1.12 * 18.0 / 96.0)
 
 
 func _write_clock() -> void:
 	var top := _row_y + 0.022
-	_put(0, PART_PANEL, Vector3(0.0, (top + LIFT) * 0.5, 0.0), Vector2(_plate_width, top - LIFT), 0.0, PANEL_FILL, 0.02)
-	_put(0, PART_DISC, Vector3(0.0, _dial_y, 0.001), Vector2.ONE * DIAL_RADIUS * 2.0, 0.0, BUTTON_FILL)
+	if not _skip(0): _put(0, PART_PANEL, Vector3(0.0, (top + LIFT) * 0.5, 0.0), Vector2(_plate_width, top - LIFT), 0.0, PANEL_FILL, 0.02)
+	if not _skip(0): _put(0, PART_DISC, Vector3(0.0, _dial_y, 0.001), Vector2.ONE * DIAL_RADIUS * 2.0, 0.0, BUTTON_FILL)
 	var place := _active if _active >= 0 and _active < places.size() else places.first_digit()
 	var sign := places.kinds[place] == XREBlueprintNumberPlaces.SIGN
 	var current := places.digit(place)
 	var dial_lit := _hover == DIAL
 	for digit: int in 10:
+		if _skip(0): continue
 		var angle := digit * DIGIT_ANGLE
 		_put(0, PART_RECT, Vector3((DIAL_RADIUS - 0.005) * sin(angle), _dial_y + (DIAL_RADIUS - 0.005) * cos(angle), 0.0015), Vector2(0.0016, 0.005), -angle, TICK, 0.0)
 	for digit: int in 10:
@@ -747,7 +768,7 @@ func _write_clock() -> void:
 	for item: int in _item_kinds.size():
 		var x := _item_x[item]
 		match _item_kinds[item]:
-			ITEM_POINT: _put_glyph(0, GLYPH_POINT, Vector3(x, _row_y - 0.002, 0.002), _glyph_height(0.024, 0.9), POINT_COLOR)
+			ITEM_POINT: _put_glyph(0, GLYPH_POINT, Vector3(x, _row_y - 0.002, 0.002), _glyph_height(0.024, 0.9), POINT_COLOR, true)
 			ITEM_BUTTON: _write_button(item, _row_y)
 			ITEM_PLACE:
 				var index := _item_of[item]
@@ -763,20 +784,21 @@ func _write_clock() -> void:
 ## A + or − at [param y]: lit under the ray, dim when it can't act.
 func _write_button(item: int, y: float) -> void:
 	var button := _item_of[item]
-	var can := places.can_change(button in [LEFT_ADD, LEFT_REMOVE], button in [LEFT_ADD, RIGHT_ADD])
+	var add := button == LEFT_ADD or button == RIGHT_ADD
+	var can := places.can_change(button <= LEFT_REMOVE, add)
 	var fill := BUTTON_OFF
 	if can: fill = BUTTON_LIT if _hover == item else BUTTON_FILL
 	_put(0, PART_DISC, Vector3(_item_x[item], y, 0.001), Vector2.ONE * BUTTON, 0.0, fill)
-	_put_glyph(0, GLYPH_PLUS if button in [LEFT_ADD, RIGHT_ADD] else GLYPH_MINUS, Vector3(_item_x[item], y, 0.0015), _glyph_height(BUTTON, 0.9), BUTTON_TEXT if can else BUTTON_TEXT_OFF)
+	_put_glyph(0, GLYPH_PLUS if add else GLYPH_MINUS, Vector3(_item_x[item], y, 0.0015), _glyph_height(BUTTON, 0.9), BUTTON_TEXT if can else BUTTON_TEXT_OFF)
 
 
 ## ✓ × ⌨ over the plate, as a control bar: under it the bar would cover the token it edits.
 func _write_bar() -> void:
-	_put(0, PART_PANEL, Vector3(0.0, _bar_y, 0.0), BAR_SIZE, 0.0, PANEL_FILL, BAR_SIZE.y * 0.5)
-	for button: int in [KEYS, CANCEL, OK]:
+	if not _skip(0): _put(0, PART_PANEL, Vector3(0.0, _bar_y, 0.0), BAR_SIZE, 0.0, PANEL_FILL, BAR_SIZE.y * 0.5)
+	for button: int in range(KEYS, OK + 1):
 		var x := (button - CANCEL) * BAR_STEP
 		_put(0, PART_DISC, Vector3(x, _bar_y, 0.0005), Vector2.ONE * 0.021, 0.0, Color(1.0, 1.0, 1.0, 0.16 if _hover == button else 0.0))
-		_put_glyph(0, [GLYPH_KEYS, GLYPH_TIMES, GLYPH_CHECK][button - KEYS], Vector3(x, _bar_y, 0.001), _glyph_height(0.02, 0.8), BAR_TEXT)
+		_put_glyph(0, BAR_GLYPHS[button - KEYS], Vector3(x, _bar_y, 0.001), _glyph_height(0.02, 0.8), BAR_TEXT, true)
 
 
 ## The height of a glyph's cell for text [param fill] of a box [param height]
@@ -785,8 +807,18 @@ static func _glyph_height(height: float, fill: float) -> float:
 	return height * fill * 0.72 / 0.6
 
 
-func _put_glyph(target: int, glyph: int, at: Vector3, height: float, color: Color) -> void:
+func _put_glyph(target: int, glyph: int, at: Vector3, height: float, color: Color, still: bool = false) -> void:
+	if still and _skip(target): return
 	_put(target, PART_GLYPH, at, Vector2(height * float(ATLAS_CELL.x) / ATLAS_CELL.y, height), 0.0, color, float(glyph))
+
+
+## A part that changes only when the input is laid out again — the plate, the
+## ticks, the bar —: between, its place is kept and it is not written (the
+## buffer still holds it). Whether it was skipped.
+func _skip(target: int) -> bool:
+	if _counting or _whole: return false
+	_counts[target] += 1
+	return true
 
 
 ## Writes one part into MultiMesh [param target] (0 the plate, 1 the drums, 2
@@ -797,37 +829,37 @@ func _put(target: int, kind: int, at: Vector3, size: Vector2, angle: float, colo
 	var index := _counts[target]
 	_counts[target] = index + 1
 	if _counting: return
-	var buffer := _buffers[target]
-	var o := index * STRIDE
 	var scale := size if kind != PART_DRUM else Vector2.ONE
 	var c := cos(angle)
 	var s := sin(angle)
-	buffer[o] = c * scale.x
-	buffer[o + 1] = -s * scale.y
-	buffer[o + 2] = 0.0
-	buffer[o + 3] = at.x
-	buffer[o + 4] = s * scale.x
-	buffer[o + 5] = c * scale.y
-	buffer[o + 6] = 0.0
-	buffer[o + 7] = at.y
-	buffer[o + 8] = 0.0
-	buffer[o + 9] = 0.0
-	buffer[o + 10] = 1.0
-	buffer[o + 11] = at.z
+	_part[0] = c * scale.x
+	_part[1] = -s * scale.y
+	_part[3] = at.x
+	_part[4] = s * scale.x
+	_part[5] = c * scale.y
+	_part[7] = at.y
+	_part[10] = 1.0
+	_part[11] = at.z
 	var linear := color.srgb_to_linear()
-	buffer[o + 12] = linear.r
-	buffer[o + 13] = linear.g
-	buffer[o + 14] = linear.b
-	buffer[o + 15] = color.a
-	buffer[o + 16] = float(kind)
-	buffer[o + 17] = figure
-	if kind in [PART_COLUMN, PART_DRUM]:
-		buffer[o + 18] = round_of
-		buffer[o + 19] = light
-	else:
-		buffer[o + 18] = size.x
-		buffer[o + 19] = size.y
-	_buffers[target] = buffer
+	_part[12] = linear.r
+	_part[13] = linear.g
+	_part[14] = linear.b
+	_part[15] = color.a
+	_part[16] = float(kind)
+	_part[17] = figure
+	var drum := kind == PART_COLUMN or kind == PART_DRUM
+	_part[18] = round_of if drum else size.x
+	_part[19] = light if drum else size.y
+	# Written into the member buffer itself: a packed array taken out of an Array and
+	# written would be copied whole, part by part.
+	var o := index * STRIDE
+	match target:
+		0:
+			for each: int in STRIDE: _base_buffer[o + each] = _part[each]
+		1:
+			for each: int in STRIDE: _drum_buffer[o + each] = _part[each]
+		_:
+			for each: int in STRIDE: _top_buffer[o + each] = _part[each]
 
 
 ## The glyphs drawn: 0 to 9, +, −, ., × from the editor's font, ✓ and ⌨ drawn
