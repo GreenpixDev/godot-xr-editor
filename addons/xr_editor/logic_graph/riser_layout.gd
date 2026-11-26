@@ -52,6 +52,9 @@ var _axes: Dictionary[int, float] = {}
 ## The chains' nodes in the order they were laid; those of a later branch.
 var _order: Array[int] = []
 var _outer: Dictionary[int, bool] = {}
+## The execution edges by index, and each block's targets by output port, laid down once a layout.
+var _exec_edges: Dictionary[int, bool] = {}
+var _targets: Dictionary[int, Dictionary] = {}
 
 
 ## Places for the blocks of [param heights] (id to its node's height) of [param graph] that
@@ -60,6 +63,20 @@ func lay(graph: XREBlueprintGraph, heights: Dictionary[int, float], known: Dicti
 	_graph = graph
 	_heights = heights
 	_places = known.duplicate()
+	# Which edges carry execution, and each block's execution targets in its outputs' order, once a layout.
+	_exec_edges.clear()
+	_targets.clear()
+	for index: int in graph.edges.size():
+		var edge: Dictionary = graph.edges[index]
+		var source := graph.find_node(edge["from"])
+		if source.is_empty(): continue
+		var outputs := graph.ports(source, false)
+		var port := int(edge["from_port"])
+		if port < 0 or port >= outputs.size() or int((outputs[port] as Array)[1]) != XREBlueprintGraph.EXEC: continue
+		_exec_edges[index] = true
+		var from := int(edge["from"])
+		if not _targets.has(from): _targets[from] = {}
+		(_targets[from] as Dictionary)[port] = int(edge["to"])
 	_axes.clear()
 	_order.clear()
 	_outer.clear()
@@ -170,13 +187,11 @@ func _chain(id: int, x: float, from_top: float, outer: bool) -> void:
 
 ## The blocks [param id]'s execution outputs go to, in the order of its outputs.
 func _exec_targets(id: int) -> Array[int]:
-	var by_port: Dictionary[int, int] = {}
-	for edge: Dictionary in _graph.edges:
-		if int(edge["from"]) == id and _is_exec_edge(edge): by_port[int(edge["from_port"])] = int(edge["to"])
+	var targets: Array[int] = []
+	var by_port: Dictionary = _targets.get(id, {})
 	var ports := by_port.keys()
 	ports.sort()
-	var targets: Array[int] = []
-	for port: int in ports: targets.append(by_port[port])
+	for port: Variant in ports: targets.append(int(by_port[port]))
 	return targets
 
 
@@ -198,8 +213,5 @@ func _executes(block: Dictionary) -> bool:
 
 
 func _is_exec_edge(edge: Dictionary) -> bool:
-	var source := _graph.find_node(edge["from"])
-	if source.is_empty(): return false
-	var outputs := _graph.ports(source, false)
-	var port := int(edge["from_port"])
-	return port >= 0 and port < outputs.size() and int((outputs[port] as Array)[1]) == XREBlueprintGraph.EXEC
+	var targets: Dictionary = _targets.get(int(edge["from"]), {})
+	return targets.get(int(edge["from_port"]), -1) == int(edge["to"])
