@@ -634,6 +634,18 @@ func _shot_riser(head: Vector3) -> void:
 					await _shot("47_riser_%s_%s_near" % [key, value])
 		_document.features.set_value(key, before, false)
 		await _frames(6)
+	# Every fitting in the graph close, and Sequence's and Switch's manifolds on blocks added for the shot
+	# (the graph's history goes back to where it started when the shots end).
+	for kind: String in ["sequence", "switch"]:
+		_service.blueprint.add_block(kind, Vector2(0, 600))
+	await _frames(10)
+	for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+		var block := _service.blueprint.graph.find_node(card.id)
+		if not block.get("kind") in ["signal", "branch", "sequence", "switch", "for_each", "for_each_pair", "return", "entry", "value"]: continue
+		var at := card.node.global_position + Vector3.DOWN * 0.03
+		_look(at + front * 0.3 + Vector3.UP * 0.08, at)
+		await _frames(4)
+		await _shot("48_riser_fitting_%s_%d" % [block["kind"], card.id])
 	_look(head, center)
 	_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, saved, false)
 	await _frames(6)

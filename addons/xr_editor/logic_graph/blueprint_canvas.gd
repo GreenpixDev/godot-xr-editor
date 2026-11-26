@@ -293,6 +293,8 @@ const ELBOW_LEAD := 0.03
 const ELBOW_SIDE := 0.085
 ## A node let go nearer than this to a column's axis, horizontally, stands on it (item 6, proposal).
 const COLUMN_SNAP := 0.05
+## A Target pin turns to its scene object again once the object has moved this far.
+const SCENE_STEP := 0.01
 const ARROW_LIMIT := 1024
 
 ## A socket of a card that is not one of its block's ports (D-052).
@@ -519,6 +521,9 @@ class Wire:
 	## its input: its edge's bends, or a drag's preview of them. An Array, not
 	## a packed one: a drag moves a bend in place every frame without a copy.
 	var bends: Array[Vector3] = []
+	## A wire to a scene object: the port it leaves and where its object was when a Riser belt last turned to it.
+	var scene_port := -1
+	var scene_end := Vector3.INF
 	## The tubes drawn: [member mesh] up to the first bend, then one after each
 	## bend shown; and a knot at each. Only [member mesh] while bends are off.
 	var pieces: Array[XREGraphWire] = []
@@ -1405,6 +1410,8 @@ func _lay_riser(graph: XREBlueprintGraph) -> void:
 var _riser_wires: Dictionary[int, Array] = {}
 ## The node whose free pins a wire being drawn turned to the hand ([method reach_pins]), -1 for none.
 var _reaching := -1
+## Where the scene object of each Target wire is, by its block and port: a Riser pin turns to it.
+var _scene_ends: Dictionary[Vector2i, Vector3] = {}
 
 
 ## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]): of every node, or of
@@ -1448,6 +1455,10 @@ func _lay_belt(card: Card) -> void:
 			if far == Vector3.INF: continue
 			var local := inverse * far
 			if not local.is_zero_approx(): pull += local.normalized()
+		# A Target wire's scene object is a neighbour too.
+		if pin.input and _scene_ends.has(Vector2i(card.id, pin.index)):
+			var object := inverse * _scene_ends[Vector2i(card.id, pin.index)]
+			if not object.is_zero_approx(): pull += object.normalized()
 		if pin.may_end:
 			# To neighbour: on its end when its neighbour is more that way than beside it, or has none.
 			var aside := Vector2(pull.x, pull.z).length()
@@ -5319,10 +5330,10 @@ func show_connection(id: int, port: int, input: bool, end: Vector3, end_id: int 
 	var direction := Vector3.ZERO
 	if end_id >= 0 and end_port >= 0:
 		end = port_position(end_id, end_port, end_input)
-		direction = port_direction(end_id, end_input)
+		direction = port_direction(end_id, end_input, end_port)
 	var card := _find_card(id)
 	if card == null: return
-	_preview.update_curve(_port_position(card, port, input, finished), port_direction(id, input), end, direction, _front(card))
+	_preview.update_curve(_port_position(card, port, input, finished), port_direction(id, input, port), end, direction, _front(card))
 	_preview.visible = true
 
 
@@ -6432,7 +6443,14 @@ func flash_cards(ids: Array[int], lit: bool = true) -> void:
 ## A static Target wire ([method add_scene_link]): from its input port, leaving left, free towards the scene object.
 func update_scene_wire(link: Wire, id: int, port: int, end: Vector3) -> void:
 	_pick_version += 1
-	_lay(link, port_position(id, port, true), port_direction(id, true), end, Vector3.ZERO, _front(_find_card(id)))
+	# Riser: a Target pin turns to its object as to any neighbour (item 3), when the object has moved.
+	if riser() and (link.scene_port != port or link.scene_end.distance_squared_to(end) > SCENE_STEP * SCENE_STEP):
+		link.scene_port = port
+		link.scene_end = end
+		_scene_ends[Vector2i(id, port)] = end
+		var card := _find_card(id)
+		if card != null: _lay_belt(card)
+	_lay(link, port_position(id, port, true), port_direction(id, true, port), end, Vector3.ZERO, _front(_find_card(id)))
 
 
 ## A wire of an array of scene objects (D-143), in the canvas's space: the trunk
@@ -6441,7 +6459,7 @@ func update_scene_wire(link: Wire, id: int, port: int, end: Vector3) -> void:
 func update_branch_wire(link: Wire, id: int, port: int, fork: Vector3, end: Vector3, branch: bool) -> void:
 	_pick_version += 1
 	if not branch:
-		_lay(link, port_position(id, port, true), port_direction(id, true), fork, Vector3.ZERO, _front(_find_card(id)))
+		_lay(link, port_position(id, port, true), port_direction(id, true, port), fork, Vector3.ZERO, _front(_find_card(id)))
 		return
 	_lay(link, fork, Vector3.ZERO, end, Vector3.ZERO, _front(_find_card(id)))
 

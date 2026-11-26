@@ -361,6 +361,15 @@ func _test_gestures(doc: XREBlueprintDocument) -> void:
 	_canvas.keep_turn(set_card.id, Basis(Vector3.UP, 1.4) * Basis(Vector3.RIGHT, 0.5))
 	_check(is_equal_approx(set_card.yaw, PI * 0.5) and set_card.node.basis.is_equal_approx(Basis(Vector3.UP, PI * 0.5)), "Stays: to the nearest 90° about the vertical, upright")
 	_canvas.rebuild(doc.graph)
+	# A wire drawn from a node leaves its port the port's own way: Branch's False to the right, not the card's side.
+	var branch := _card(int(_block(doc, "branch").get("id", -1)))
+	if branch != null:
+		var preview := _canvas.get("_preview") as XREGraphWire
+		for out: int in 2:
+			_canvas.show_connection(branch.id, out, false, branch.node.position + Vector3(0, -0.5, 0.3))
+			var leaving := (preview.get_point(1) - preview.get_point(0)).normalized()
+			_check(leaving.dot(_canvas.port_direction(branch.id, false, out)) > 0.9, "a wire drawn from Branch's output %d leaves along its pipe: %s" % [out, leaving])
+		_canvas.hide_connection()
 	# A wire drawn to a node turns its free pins to the hand, and gives them back.
 	set_card = set_card_of(doc)
 	var free: XREBlueprintRiser.Pin = null

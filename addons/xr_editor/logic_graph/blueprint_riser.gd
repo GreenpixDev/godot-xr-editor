@@ -358,6 +358,26 @@ static func _add_fitting(node: Node3D, parts: Parts, block: Dictionary) -> void:
 		"branch":
 			_pipe(node, Vector3(0, parts.bottom, 0), Vector3(0, parts.bottom - TEE_DROP, 0))
 			_part(node, _mesh(&"knot", 0.011), METAL, Vector3(0, parts.bottom - TEE_DROP, 0))
+		"sequence", "switch":
+			# A manifold: down from the node, a bar along its outlets.
+			var outlets := _exec_outputs(block)
+			var y := parts.bottom - TEE_DROP
+			var half_bar := (outlets - 1) * COMB_STEP * 0.5
+			_pipe(node, Vector3(0, parts.bottom, 0), Vector3(0, y, 0))
+			if outlets > 1: _pipe(node, Vector3(-half_bar, y, 0), Vector3(half_bar, y, 0))
+			for index: int in outlets: _part(node, _mesh(&"knot", PIPE_RADIUS * 1.4), PIPE_COLOR, Vector3(-half_bar + index * COMB_STEP, y, 0))
+		"for_each", "for_each_pair":
+			# The loop: its body's outlet on an arm to the right, Break's inlet on the left.
+			var y := parts.upper * 0.2
+			_pipe(node, Vector3(parts.half.x, y, 0), Vector3(parts.half.x + 0.035, y, 0))
+			_part(node, _mesh(&"knot", PIPE_RADIUS * 1.4), PIPE_COLOR, Vector3(parts.half.x + 0.035, y, 0))
+
+
+## How many execution outputs [param block] has: Sequence's and Switch's outlets.
+static func _exec_outputs(block: Dictionary) -> int:
+	var params: Dictionary = block.get("params", {})
+	if block.get("kind") == "sequence": return int(params.get("outputs", 2))
+	return int(params.get("cases", 2)) + 1
 
 
 ## A piece of [param mesh] in [param color] at [param point] of [param node].
@@ -495,9 +515,9 @@ static func _place_exec(pin: Pin, parts: Parts, kind: String, name: String, exec
 		return
 	if kind in ["for_each", "for_each_pair"] and (not pin.input and order == 0 or pin.input and name == "Break"):
 		pin.mode = Mode.FITTING
-		var side := 1.0 if not pin.input else -1.0
+		# Loop Body hangs down from the end of its arm; Break goes into the left face.
 		var turn := Basis(Vector3.RIGHT, PI * 0.5) if not pin.input else Basis(Vector3.UP, -PI * 0.5)
-		pin.place = Transform3D(turn, Vector3(side * (parts.half.x + 0.035), parts.upper * 0.2 if not pin.input else 0.0, 0))
+		pin.place = Transform3D(turn, Vector3(parts.half.x + 0.035, parts.upper * 0.2, 0) if not pin.input else Vector3(-parts.half.x, 0.0, 0))
 		pin.stem_length = 0.03 if not pin.input else LEG
 		return
 	pin.mode = Mode.END
