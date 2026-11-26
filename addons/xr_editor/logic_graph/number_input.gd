@@ -49,6 +49,10 @@ const DIAL_RADIUS := 0.062
 const MARK_RADIUS := 0.046
 ## The plate's bottom over the token, as the number line's ([constant XREBlueprintTokenEditor.LINE_LIFT]).
 const LIFT := XREBlueprintTokenEditor.LINE_LIFT
+## How many times the concept's size the input is drawn, grown about its plate's
+## foot [constant LIFT] over the origin: the author found it small in the headset (D-176).
+## Every size above stays the concept's, in the input's own space.
+const SIZE := 1.5
 ## The bar of ✓ × ⌨: its size, its buttons' places and reach.
 const BAR_SIZE := Vector2(0.104, 0.026)
 const BAR_STEP := 0.032
@@ -201,7 +205,8 @@ func open(pose: Transform3D, value: Variant, kind: StringName, least: float = NA
 	_active = places.first_digit() if variant == XREFeatureSettings.CLOCK else -1
 	_held = -1
 	_hover = NONE
-	global_transform = pose
+	# [constant SIZE] times larger, the plate's foot kept LIFT over the origin.
+	global_transform = pose * Transform3D(Basis.from_scale(Vector3.ONE * SIZE), Vector3(0.0, LIFT * (1.0 - SIZE), 0.0))
 	_build()
 	visible = true
 
@@ -277,9 +282,10 @@ func get_plate_middle() -> float:
 	return _middle
 
 
-## The local height of the input's top over the origin: the top of its line of help.
+## How high the input's top — the top of its line of help — stands over the
+## origin of the pose it opened at, in that pose's meters ([constant SIZE] counted).
 func get_top() -> float:
-	return _hit.end.y
+	return _hit.end.y * SIZE + LIFT * (1.0 - SIZE)
 
 
 ## The input as a sphere, its center and its radius in [code]w[/code], for
@@ -287,7 +293,7 @@ func get_top() -> float:
 func focus_sphere() -> Vector4:
 	if not is_open(): return Vector4.ZERO
 	var center := global_transform * Vector3(_hit.get_center().x, _hit.get_center().y, 0.01)
-	return Vector4(center.x, center.y, center.z, _hit.size.length() * 0.5)
+	return Vector4(center.x, center.y, center.z, _hit.size.length() * 0.5 * SIZE)
 
 
 #region Layout
