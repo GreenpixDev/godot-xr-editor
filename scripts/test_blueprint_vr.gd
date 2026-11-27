@@ -640,12 +640,13 @@ func _riser_gestures(id: int) -> void:
 		_hold_left(center + Vector3(0, 0, 0.12))
 		await _frames()
 		_check(not card.node.basis.is_equal_approx(Basis(Vector3.UP, card.yaw)), "%s: the node turns with the left hand" % value)
-		_check(card.merge == null, "%s: held, the node draws its parts unmerged" % value)
+		var stem := card.riser.pins[0].stem
+		_check(card.merge != null and stem.layers != 0, "%s: held, the node is merged but for its pins, which draw themselves" % value)
 		_left.set_input(&"grip", 0.0)
 		await _frames()
 		_right.set_input(&"grip", 0.0)
 		await _frames(8)
-		_check(_riser_node(id).merge != null, "%s: let go, it is merged again" % value)
+		_check(_riser_node(id).merge != null and _riser_node(id).riser.pins[0].stem.layers == 0, "%s: let go, its pins are merged again" % value)
 		var kept := float(XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("yaw", before))
 		if value == XREFeatureSettings.RETURNS:
 			_check(is_equal_approx(kept, before), "Returns: let go, the node keeps its yaw: %f from %f" % [kept, before])

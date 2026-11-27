@@ -1719,12 +1719,12 @@ func _lay_held(ids: Array[int]) -> void:
 func _loosen(card: Card) -> void:
 	_loose_frame = Engine.get_process_frames()
 	if not _loose.has(card.id):
-		_loose[card.id] = true
+		_loose[card.id] = false
 		_merge_card(card)
 	for wire: Wire in _riser_wires.get(card.id, []):
 		for other: Card in [wire.from, wire.to]:
 			if other == null or _loose.has(other.id): continue
-			_loose[other.id] = true
+			_loose[other.id] = false
 			_merge_card(other)
 
 
@@ -5535,12 +5535,11 @@ func _apply_merge_mode(mode: StringName) -> bool:
 ## Called wherever a port's look, size, place or see-through changes; with Card merged also before each
 ## frame is drawn for every card whose parts changed since ([method _merge_changed], D-170).
 func _merge_card(card: Card) -> void:
-	# A held Riser node and its neighbours draw their parts themselves till the hold is over.
-	if _loose.has(card.id):
-		if card.merge != null:
-			card.merge.release()
-			card.merge = null
-		return
+	# A held Riser node and its neighbours: merged once without their pins, which draw themselves till the hold
+	# is over; their moves merge nothing.
+	var loose := _loose.has(card.id)
+	if loose and _loose[card.id]: return
+	if loose: _loose[card.id] = true
 	if not _merging and not _merge_text and not _detail:
 		if card.merge != null:
 			card.merge.release()
@@ -5555,11 +5554,11 @@ func _merge_card(card: Card) -> void:
 			card.merge.set_parts(parts)
 	if _merge_whole:
 		_merge_parts.clear()
-		_flat_parts(card.node, _merge_parts)
+		_flat_parts(card.node, _merge_parts, loose)
 		card.merge.set_parts(_merge_parts.duplicate())
 	if _merge_text:
 		var labels: Array[Label3D] = []
-		_card_labels(card.node, labels)
+		_card_labels(card.node, labels, loose)
 		card.merge.set_labels(labels)
 	if _detail: card.merge.set_hidden(_level_hidden(card))
 	card.merge.merge()
@@ -5926,11 +5925,11 @@ func tip_text() -> String:
 
 
 ## The labels under [param node] a text merge may take (D-171).
-static func _card_labels(node: Node, into: Array[Label3D]) -> void:
+static func _card_labels(node: Node, into: Array[Label3D], no_pins: bool = false) -> void:
 	for child: Node in node.get_children():
-		if child.has_meta(XRECardMerge.MERGED): continue
+		if child.has_meta(XRECardMerge.MERGED) or no_pins and child.has_meta(XREBlueprintRiser.PIN_META): continue
 		if child is Label3D: into.append(child as Label3D)
-		_card_labels(child, into)
+		_card_labels(child, into, no_pins)
 
 
 ## For the tests: what each node under [param node] is as a merge sees it, by its path (D-170).
@@ -5962,11 +5961,11 @@ func _changed_parts(card: Card) -> String:
 
 
 ## The parts under [param node] a card merge may take (D-170): its meshes, not its labels, multimeshes or merged meshes.
-static func _flat_parts(node: Node, into: Array[GeometryInstance3D]) -> void:
+static func _flat_parts(node: Node, into: Array[GeometryInstance3D], no_pins: bool = false) -> void:
 	for child: Node in node.get_children():
-		if child.has_meta(XRECardMerge.MERGED): continue
+		if child.has_meta(XRECardMerge.MERGED) or no_pins and child.has_meta(XREBlueprintRiser.PIN_META): continue
 		if child is MeshInstance3D: into.append(child as MeshInstance3D)
-		_flat_parts(child, into)
+		_flat_parts(child, into, no_pins)
 
 
 ## Card merged (D-170): at the end of the frame's process, one card in turn is checked for parts changed since their
@@ -5979,6 +5978,8 @@ func _merge_changed() -> void:
 	for step: int in checks:
 		_merge_turn = (_merge_turn + 1) % _cards.size()
 		var card := _cards[_merge_turn]
+		# A held node's pins move unmerged on purpose (D-183): it is merged whole when the hold is over.
+		if _loose.has(card.id): continue
 		if card.merge == null or not is_instance_valid(card.node) or XRECardMerge.card_state(card.node, _merge_text) == card.merge.state: continue
 		if check_merges:
 			stale_merges += 1

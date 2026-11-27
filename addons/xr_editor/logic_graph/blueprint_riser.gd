@@ -74,6 +74,8 @@ const EDGE := 0.0014
 ## The text and the icon are drawn after the node's merged body, which writes depth: on a face turned
 ## away they are hidden by the faces in front, on a face turned to the head they are over its colour.
 const OVER_BODY := 0.05
+## The meta of a pin's root: a held node merges everything else (D-183).
+const PIN_META := &"riser_pin"
 
 ## Where a pin stands: on its belt at an angle; on the top or bottom end; fixed by its fitting; a leg.
 enum Mode { BELT, END, FITTING, LEG }
@@ -443,6 +445,8 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 				_place_exec(pin, parts, kind, name, exec_outs, options.route)
 			pin.root = Node3D.new()
 			pin.root.name = "Pin"
+			# A held node merges all but its pins, which move each frame (D-183).
+			pin.root.set_meta(PIN_META, true)
 			card.node.add_child(pin.root)
 			var color := PIPE_COLOR if pin.exec else XREBlueprintCanvas.type_color(pin.type)
 			if pin.exec:

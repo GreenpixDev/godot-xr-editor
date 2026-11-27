@@ -1935,7 +1935,10 @@ func _place_copy(action: Dictionary, point: Vector3, beside: bool) -> void:
 		position = Vector2(place.x, place.y)
 		block["vr_depth"] = place.z
 	canvas.turn_to_head(block, canvas.position_from_block({"position": position, "vr_depth": block["vr_depth"]}))
-	canvas.place_new(block, point)
+	# Out of Riser the copy loses the source's Riser place (the layout gives it one); in Riser it stands at the hand.
+	var copies: Array[Dictionary] = [block]
+	block = canvas.place_copies(copies, block, canvas.riser_position(source) + Vector3(RISER_ASIDE, 0, 0) if beside and not source.is_empty() else point)[0]
+	canvas.place_new(block, canvas.riser_position(source) + Vector3(RISER_ASIDE, 0, 0) if beside and not source.is_empty() else point)
 	var id: int = blueprint.perform(blueprint.insert_block.bind(block, position, {}, action.get("target") as Node, "Duplicate Block"), &"vr_graph")
 	if id < 0:
 		_message(blueprint.last_error)
