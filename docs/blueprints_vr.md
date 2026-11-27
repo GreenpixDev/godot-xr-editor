@@ -714,7 +714,7 @@ py scripts/xr_editor.py --fallback sim --mirror --hide-ui res://benchmarks/play_
 
 Прислать лог и снимки (F12) вызова под лучом, тела с ярлыком и окна Functions.
 
-## Стояк: Graph space Riser (D-176…D-182)
+## Стояк: Graph space Riser (D-176…D-183)
 
 Требования — [graph_3d_riser.md](graph_3d_riser.md), утверждённый макет — https://claude.ai/artifact/GCwqKcwdApstk2D5BfiFCk. Settings → Editor → Riser: Graph space Cards · Riser; при Riser — Belt ports, Pipe route, Riser layout, Node names, Pure shape, Node turn. Настройки карточек (Node facing, Node style, Graph turn, Graph drawing, Graph text и другие) при Riser тускнеют.
 
@@ -739,6 +739,8 @@ py scripts/xr_editor.py --fallback sim --mirror --hide-ui res://benchmarks/play_
 8. Держа узел одной рукой, grip второй и повернуть её вокруг узла; отпустить узел (Node turn Returns, затем Stays). Ожидается: узел вращается как шар; Returns — вернулся; Stays — остался повёрнутым на ближайшие 90° вокруг вертикали.
 9. По очереди значения Node names, Pure shape, Pipe route, Riser layout, Belt ports. Ожидается: вид меняется сразу.
 10. Graph space = Cards. Ожидается: граф карточек на прежних местах.
+11. В стояке выделить два узла, скопировать и вставить лучом в другом месте; Undo. Ожидается: копии у луча, друг относительно друга как оригиналы; оригиналы не сдвинулись (D-183).
+12. Водить узел grip'ом по кругу 5–10 с. Ожидается: плавно, без рывков кадра; после отпускания вид узла и соседей прежний (D-183).
 
 Прислать снимки (F12) шагов 1, 2, 4, 8, что не так, и лог `logs/editor_*.log`.
 

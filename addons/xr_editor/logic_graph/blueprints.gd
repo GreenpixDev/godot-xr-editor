@@ -72,6 +72,8 @@ const FAN_SPEED := 8.0
 const CARD_STICK_RATE := PI / 3.0
 ## Riser: how far a pin must be slid along its belt to be pinned there; less, and a pinned one is freed.
 const PIN_SLIDE := deg_to_rad(5.0)
+## Riser: copies let go where they started stand this far aside of what they copy, in metres.
+const RISER_ASIDE := 0.3
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
 		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE]
@@ -1890,6 +1892,8 @@ func _place_group_copy(action: Dictionary, point: Vector3, beside: bool) -> void
 	if source.is_empty(): return
 	var blocks: Array[Dictionary] = []
 	blocks.assign(action["blocks"])
+	# Riser: the copies stand round the hand as the blocks stand, or let go where they started, a step aside.
+	blocks = canvas.place_copies(blocks, source, canvas.riser_position(source) + Vector3(RISER_ASIDE, 0, 0) if beside else point)
 	var edges: Array[Dictionary] = []
 	edges.assign(action["edges"])
 	var offset := canvas.block_position(point) - (source["position"] as Vector2)
@@ -2197,6 +2201,7 @@ func paste_clipboard(origin: Vector3, direction: Vector3) -> bool:
 			first = block
 			break
 	var local: Vector2 = point
+	blocks = canvas.place_copies(blocks, first, Vector3(local.x, local.y, 0.0))
 	var offset := canvas.block_position(Vector3(local.x, local.y, 0.0)) - (first["position"] as Vector2)
 	var no_outer: Array[Dictionary] = []
 	var ids: Array[int] = blueprint.perform(blueprint.paste_blocks.bind(blocks, edges, offset, canvas.block_depth(Vector3.ZERO) - float(first.get("vr_depth", 0.0)), "Paste Blocks", no_outer, variables), &"vr_graph")

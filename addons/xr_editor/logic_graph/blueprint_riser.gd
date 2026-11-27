@@ -203,7 +203,8 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 		_add_faces(card, parts, block, width, band, tint, options)
 	_add_fitting(card.node, parts, block)
 	_add_pins(card, parts, graph, block, inputs, outputs, options)
-	parts.name = XREBlueprintGraph.title(block)
+	# The faces' name in full, which a face may have cut.
+	parts.name = title_of(block, options.heading)
 	# The plus and the trash over the node (as over a card), the plus left; shown under the ray.
 	card.plus_point = Vector3(-0.022, parts.top + 0.03, 0)
 	card.trash_point = Vector3(0.022, parts.top + 0.03, 0)

@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_variants(doc)
 	_test_gestures(doc)
 	_test_levels(doc)
+	_test_copies(doc)
 	_test_back_to_cards(doc)
 	_canvas.queue_free()
 	print("test_blueprint_riser: %d of %d checks failed" % [_failures, _checks])
@@ -419,9 +420,35 @@ func _icon_of(card: XREBlueprintCanvas.Card) -> Node:
 	return card.riser.icon
 
 
+## Copies pasted in Riser stand round the hand as their blocks stand; the clipboard's blocks keep theirs.
+func _test_copies(doc: XREBlueprintDocument) -> void:
+	_canvas.rebuild(doc.graph)
+	# The name of a node under a ray, near too, over it (the mockup's tip under the ray); gone with the ray.
+	var named := set_card_of(doc)
+	_canvas.hover_actions(named.id, false, false, true)
+	_check(_canvas.tip_text() == named.riser.name and not named.riser.name.is_empty(), "the ray on a node shows its name over it: '%s'" % _canvas.tip_text())
+	_canvas.hover_actions(-1, false, false, true)
+	_check(_canvas.tip_text().is_empty(), "and the ray off it takes it away")
+	var blocks: Array[Dictionary] = []
+	for block: Dictionary in doc.graph.nodes.slice(0, 3): blocks.append(block)
+	var point := Vector3(0.5, -0.2, 0.4)
+	var copies := _canvas.place_copies(blocks, blocks[0], point)
+	var first := XREBlueprintGraph.space_place(copies[0], XREBlueprintGraph.RISER_SPACE).get("position", Vector3.INF) as Vector3
+	var second := XREBlueprintGraph.space_place(copies[1], XREBlueprintGraph.RISER_SPACE).get("position", Vector3.INF) as Vector3
+	_check(first.is_equal_approx(point), "the first copy stands at the hand: %s" % first)
+	_check((second - first).is_equal_approx(_canvas.riser_position(blocks[1]) - _canvas.riser_position(blocks[0])), "the others round it as their blocks stand")
+	var own := XREBlueprintGraph.space_place(blocks[0], XREBlueprintGraph.RISER_SPACE).get("position", Vector3.INF) as Vector3
+	_check(not own.is_equal_approx(point), "the copied blocks keep their own places")
+
+
 ## Back to Cards: the cards where they were.
 func _test_back_to_cards(doc: XREBlueprintDocument) -> void:
 	_check(_canvas.set_space(XREFeatureSettings.CARDS), "the canvas switches back to Cards")
 	_canvas.rebuild(doc.graph)
 	var card := _card(int(doc.graph.nodes[0]["id"]))
 	_check(card.riser == null and card.node.position.is_equal_approx(_canvas.position_from_block(doc.graph.nodes[0])), "a card stands at its card's place again")
+	# Pasted among cards, a copy has no Riser place: Riser's layout gives it one.
+	var placed := doc.graph.nodes[0].duplicate(true)
+	XREBlueprintGraph.set_space_value(placed, XREBlueprintGraph.RISER_SPACE, "position", Vector3(1, 2, 3))
+	var copies := _canvas.place_copies([placed], placed, Vector3.ZERO)
+	_check(not XREBlueprintGraph.space_place(copies[0], XREBlueprintGraph.RISER_SPACE).has("position"), "a copy pasted among cards loses its Riser place")

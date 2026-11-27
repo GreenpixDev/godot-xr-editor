@@ -596,6 +596,109 @@ func _test_node_display() -> void:
 	_check((cards[0] as XREBlueprintCanvas.Card).mesh.mesh is QuadMesh, "open cards are flat and turn to the head again")
 	await _test_pointer_once()
 	await _test_view_variants()
+	await _test_riser_hands()
+
+
+## Graph space Riser's hands (D-181): the other hand's grip turns a held node as a ball; let go, Node turn
+## Returns takes the turn back, Stays keeps its turn about the vertical to 90°. A pin taken by the grip and
+## slid along its belt is pinned there.
+func _test_riser_hands() -> void:
+	var start := _service.blueprint.history.get_version()
+	_check(_document.set_feature(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.RISER, XREDocument.Source.PANEL), "Graph space switches to Riser")
+	# A Delay of its own: execution to hold and turn, Seconds on its belt.
+	_service.blueprint.add_block("delay", Vector2(0, 400))
+	await _frames(6)
+	var id: int = _service.blueprint.graph.nodes.back()["id"]
+	_check(_riser_node(id) != null, "a Delay stands as a Riser node")
+	if _riser_node(id) != null: await _riser_gestures(id)
+	while _service.blueprint.history.get_version() > start: _service.blueprint.undo()
+	_document.set_feature(XREFeatureSettings.NODE_TURN, XREFeatureSettings.get_default(XREFeatureSettings.NODE_TURN), XREDocument.Source.PANEL)
+	_aim(Vector3(5, 4, -2))
+	_check(_document.set_feature(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.CARDS, XREDocument.Source.PANEL), "Graph space back to Cards")
+	await _frames(6)
+
+
+func _riser_gestures(id: int) -> void:
+	var canvas := _service.canvas
+	var card: XREBlueprintCanvas.Card = null
+	var pointers := _service.get("_pointers") as Array
+	for value: StringName in [XREFeatureSettings.RETURNS, XREFeatureSettings.STAYS]:
+		_document.set_feature(XREFeatureSettings.NODE_TURN, value, XREDocument.Source.PANEL)
+		await _frames()
+		card = _riser_node(id)
+		var version := _service.blueprint.history.get_version()
+		var before := canvas.get_block_yaw(id)
+		var center := card.node.global_position
+		_aim(center)
+		_right.set_input(&"grip", 1.0)
+		await _frames()
+		_check((pointers[0] as XREBlueprints.Pointer).block == id, "%s: the right ray holds the node" % value)
+		_hold_left(center + Vector3(0.12, 0, 0))
+		_left.set_input(&"grip", 1.0)
+		await _frames()
+		_check((pointers[1] as XREBlueprints.Pointer).turning == pointers[0], "%s: the left grip takes the held node to turn it" % value)
+		_hold_left(center + Vector3(0, 0, 0.12))
+		await _frames()
+		_check(not card.node.basis.is_equal_approx(Basis(Vector3.UP, card.yaw)), "%s: the node turns with the left hand" % value)
+		_check(card.merge == null, "%s: held, the node draws its parts unmerged" % value)
+		_left.set_input(&"grip", 0.0)
+		await _frames()
+		_right.set_input(&"grip", 0.0)
+		await _frames(8)
+		_check(_riser_node(id).merge != null, "%s: let go, it is merged again" % value)
+		var kept := float(XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("yaw", before))
+		if value == XREFeatureSettings.RETURNS:
+			_check(is_equal_approx(kept, before), "Returns: let go, the node keeps its yaw: %f from %f" % [kept, before])
+		else:
+			_check(absf(absf(angle_difference(before, kept)) - PI * 0.5) < 0.01, "Stays: let go, it keeps a quarter turn about the vertical: %f from %f" % [kept, before])
+		while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
+		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		_left.invalidate_pose(&"grip")
+		await _frames()
+	# A pin of a belt: the grip on it, the ray slid round the belt, let go: pinned there, one step.
+	card = _riser_node(id)
+	var pin: XREBlueprintRiser.Pin = null
+	for candidate: XREBlueprintRiser.Pin in card.riser.pins:
+		if canvas.can_pin(id, candidate.index, candidate.input): pin = candidate
+	_check(pin != null, "Delay's Seconds is on its belt")
+	if pin == null: return
+	var version := _service.blueprint.history.get_version()
+	var middle := card.node.global_position
+	var at := pin.shape.global_position
+	# From outside and above, as a head sees a belt: a level ray at the axis says no angle.
+	_aim_from(at, (_outward(at, middle) + Vector3.UP * 0.7).normalized())
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	_check((pointers[0] as XREBlueprints.Pointer).pin_block == card.id, "the grip on a belt's pin takes the pin")
+	var slid := middle + (at - middle).rotated(Vector3.UP, 0.8)
+	_aim_from(slid, (_outward(slid, middle) + Vector3.UP * 0.7).normalized())
+	await _frames()
+	_right.set_input(&"grip", 0.0)
+	await _frames()
+	var pinned := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(card.id), XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary
+	_check(pinned.size() == 1 and _service.blueprint.history.get_version() == version + 1, "slid round its belt and let go, it is pinned, one step: %s" % pinned)
+	while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
+
+
+## The Riser node of block [param id], null when it has none.
+func _riser_node(id: int) -> XREBlueprintCanvas.Card:
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if card.riser != null and card.id == id: return card
+	return null
+
+
+## The left hand, its grip and its aim, at [param point], pointing down.
+func _hold_left(point: Vector3) -> void:
+	var down := Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), point)
+	_left.set_pose(&"aim", down, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	_left.set_pose(&"grip", down, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+
+
+## The level way out of [param point] from [param middle], for a ray onto a pin from outside its node.
+func _outward(point: Vector3, middle: Vector3) -> Vector3:
+	var out := point - middle
+	out.y = 0.0
+	return out.normalized() if not out.is_zero_approx() else Vector3.BACK
 
 
 ## The panels ask takes_pointer for each hand before the service's frame (D-158): one facing of the cards for one head

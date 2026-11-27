@@ -615,6 +615,14 @@ func _shot_riser(head: Vector3) -> void:
 			_look(eye, at)
 			await _frames(4)
 			await _shot("46_riser_node_%d_%s" % [card.id, side[0]])
+	# The name under the ray, over the node, turned to the head.
+	var named: XREBlueprintCanvas.Card = cards[mini(1, cards.size() - 1)]
+	_aim(named.node.global_position, front)
+	_look(named.node.global_position + front * 0.4 + Vector3.UP * 0.1, named.node.global_position + Vector3.UP * 0.05)
+	await _frames(4)
+	print("shot_blueprint_vr: the tip under the ray says '%s'" % canvas.tip_text())
+	await _shot("46_riser_tip")
+	_aim(Vector3(-50, 0, 0), Vector3.BACK)
 	# Each value of Riser's variants (item 8), from the corner 45° and close to a node they change.
 	for key: StringName in [XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT, XREFeatureSettings.BELT_PORTS]:
 		var before := _document.features.get_value(key)
@@ -646,6 +654,21 @@ func _shot_riser(head: Vector3) -> void:
 		_look(at + front * 0.3 + Vector3.UP * 0.08, at)
 		await _frames(4)
 		await _shot("48_riser_fitting_%s_%d" % [block["kind"], card.id])
+	# Entry's disc and Return's cap: in a function's body, which the graphs of the project have no other way.
+	var name := _service.blueprint.create_function(false, "riser_fn")
+	_service.blueprint.add_function_pin(name, true)
+	_service.blueprint.add_function_pin(name, false)
+	_service.open_function(name, Vector3.ZERO, true)
+	await _frames(10)
+	for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+		var block := _service.blueprint.graph.find_node(card.id)
+		if not block.get("kind") in ["entry", "return"]: continue
+		var at := card.node.global_position
+		_look(at + front * 0.3 + Vector3.UP * 0.08, at)
+		await _frames(4)
+		await _shot("48_riser_fitting_%s_%d" % [block["kind"], card.id])
+	_service.open_function("")
+	await _frames(6)
 	_look(head, center)
 	_document.features.set_value(XREFeatureSettings.GRAPH_SPACE, saved, false)
 	await _frames(6)

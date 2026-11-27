@@ -291,6 +291,10 @@ const PIPE_ARROW := 2.4
 const RISER_BOX_ASIDE := 0.2
 const ELBOW_LEAD := 0.03
 const ELBOW_SIDE := 0.085
+## Riser: the name under a ray stands this far over the node's top, in metres (the mockup's 5 cm).
+const RISER_TIP_GAP := 0.05
+## Riser: how much nearer than it is the tip sorts, in metres: past any node of the graph.
+const RISER_TIP_SORT := 10.0
 ## A node let go nearer than this to a column's axis, horizontally, stands on it (item 6, proposal).
 const COLUMN_SNAP := 0.05
 ## A Target pin turns to its scene object again once the object has moved this far.
@@ -1380,6 +1384,30 @@ func place_new(block: Dictionary, point: Vector3) -> void:
 		if not is_zero_approx(yaw): XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "yaw", yaw)
 
 
+## Copies of [param blocks] for a paste or a duplicate: in Riser they stand round [param first]'s copy, which
+## stands at [param point] (the canvas's space), as the blocks stand round [param first]; out of Riser, or
+## where a block has no Riser place known, the copy has none and the layout places it. The blocks themselves,
+## a clipboard's, stay as they are.
+func place_copies(blocks: Array[Dictionary], first: Dictionary, point: Vector3) -> Array[Dictionary]:
+	var copies: Array[Dictionary] = []
+	var start := _copied_place(first)
+	for block: Dictionary in blocks:
+		var copy := block.duplicate(true)
+		var at := _copied_place(block)
+		if riser() and start.is_finite() and at.is_finite():
+			XREBlueprintGraph.set_space_value(copy, XREBlueprintGraph.RISER_SPACE, "position", point + at - start)
+		else: XREBlueprintGraph.space_place(copy, XREBlueprintGraph.RISER_SPACE).erase("position")
+		copies.append(copy)
+	return copies
+
+
+## Where [param block]'s Riser node stands, kept or laid out; INF when it has no Riser place.
+func _copied_place(block: Dictionary) -> Vector3:
+	if XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("position") is Vector3 or _riser_laid.has(int(block.get("id", -1))):
+		return riser_position(block)
+	return Vector3.INF
+
+
 ## Lays out the Riser nodes of [param graph] that have no place of their own (Riser layout Columns), the
 ## tops of the columns 1.70 m above the floor when the canvas is in the tree (proposal of the requirements).
 func _lay_riser(graph: XREBlueprintGraph) -> void:
@@ -1582,8 +1610,11 @@ func preview_pin(id: int, port: int, input: bool, angle: float) -> void:
 	pin.pinned = true
 	pin.angle = angle
 	var card := _find_card(id)
-	XREBlueprintRiser.pose(card, card.riser, pin)
+	_loosen(card)
+	var moved := XREBlueprintRiser.pose(card, card.riser, pin)
 	_lay_belt(card)
+	# The belt laid after the pin finds it where it is: the pin's own move merges here.
+	if moved: _merge_card(card)
 	update_wires()
 
 
@@ -1661,8 +1692,49 @@ func preview_column(ids: Array[int], starts: Array[Vector3], yaws: Array[float],
 		card.node.position = Vector3(axis.x, starts[index].y, axis.z) + turn * offset
 		card.yaw = wrapf(yaws[index] + angle, -PI, PI)
 		_orient(card)
-	_lay_belts()
+	_lay_held(ids)
 	update_wires()
+
+
+## Riser nodes held (a drag, a group, a column), with their neighbours, drawn unmerged till a few frames after
+## the last preview: their pins move every frame, and merging them again each time cost 2–3.5 ms a frame on the
+## PC (D-182). Merged again by [method _merge_changed], once.
+var _loose: Dictionary[int, bool] = {}
+## The frame of the last preview that loosened nodes.
+var _loose_frame := 0
+## Frames after the last preview before the loose nodes are merged again.
+const LOOSE_FRAMES := 3
+
+
+## Lays the belts of the held nodes of [param ids] and their neighbours, loosened first.
+func _lay_held(ids: Array[int]) -> void:
+	for id: int in ids:
+		var card := _find_card(id)
+		if card == null or card.riser == null: continue
+		_loosen(card)
+		_lay_belts(card)
+
+
+## Draws [param card] and its neighbours unmerged while it is held.
+func _loosen(card: Card) -> void:
+	_loose_frame = Engine.get_process_frames()
+	if not _loose.has(card.id):
+		_loose[card.id] = true
+		_merge_card(card)
+	for wire: Wire in _riser_wires.get(card.id, []):
+		for other: Card in [wire.from, wire.to]:
+			if other == null or _loose.has(other.id): continue
+			_loose[other.id] = true
+			_merge_card(other)
+
+
+## Merges the loose nodes again, the hold over.
+func _settle() -> void:
+	var ids := _loose.keys()
+	_loose.clear()
+	for id: int in ids:
+		var card := _find_card(id)
+		if card != null: _merge_card(card)
 
 
 ## Commits the places and yaws the nodes of [param ids] have now, as one step of the graph's history.
@@ -1921,6 +1993,7 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 	for wire: Wire in _wires: _free_wire(wire)
 	for link: Wire in _variable_links: _free_wire(link)
 	_cards.clear()
+	_loose.clear()
 	_level_queue.clear()
 	# The title over a far card (D-172) was the old card's: it goes until a ray is on a new one (D-173).
 	_tip_right = -1
@@ -3082,7 +3155,7 @@ func preview_group(ids: Array[int], starts: Array[Vector3], shift: Vector3) -> v
 		card.held_frame = Engine.get_process_frames()
 		card.node.position = starts[index] + shift
 		_orient(card)
-	_lay_belts()
+	_lay_held(ids)
 	update_wires()
 
 
@@ -3094,7 +3167,7 @@ func preview_move(id: int, point: Vector3) -> void:
 	card.held_frame = Engine.get_process_frames()
 	card.node.position = point
 	_orient(card)
-	if card.riser != null: _lay_belts(card)
+	if card.riser != null: _lay_held([id])
 	update_wires()
 
 
@@ -3109,7 +3182,7 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 	card.held_face = INF
 	card.node.transform = pose
 	_orient(card)
-	if card.riser != null: _lay_belts(card)
+	if card.riser != null: _lay_held([id])
 	update_wires()
 
 
@@ -3509,7 +3582,7 @@ func preview_grab(id: int, contact: Vector3, local_contact: Vector3, head: Vecto
 		# A Riser node keeps its orientation in the hand (docs/graph_3d_riser.md, item 6).
 		_orient(card)
 		card.node.global_position = contact - card.node.global_basis * local_contact
-		_lay_belts(card)
+		_lay_held([id])
 		update_wires()
 		return
 	if not _faces(card):
@@ -5462,6 +5535,12 @@ func _apply_merge_mode(mode: StringName) -> bool:
 ## Called wherever a port's look, size, place or see-through changes; with Card merged also before each
 ## frame is drawn for every card whose parts changed since ([method _merge_changed], D-170).
 func _merge_card(card: Card) -> void:
+	# A held Riser node and its neighbours draw their parts themselves till the hold is over.
+	if _loose.has(card.id):
+		if card.merge != null:
+			card.merge.release()
+			card.merge = null
+		return
 	if not _merging and not _merge_text and not _detail:
 		if card.merge != null:
 			card.merge.release()
@@ -5802,14 +5881,18 @@ func _hover_tip(id: int, right: bool) -> void:
 	if right: _tip_right = id
 	else: _tip_left = id
 	var shown := _tip_right if _tip_right >= 0 else _tip_left
-	var card := _find_card(shown) if _detail and shown >= 0 else null
-	if card == null or card.level == 0:
+	var card := _find_card(shown) if shown >= 0 else null
+	# Riser: the whole name of any node under a ray, near or far (the mockup's tip under the ray).
+	var riser_tip := card != null and card.riser != null
+	if card == null or not riser_tip and (not _detail or card.level == 0):
 		if _tip != null: _tip.visible = false
 		return
 	var words := PackedStringArray()
-	for name: NodePath in [^"Verb", ^"Member", ^"Title", ^"Fallback"]:
-		var part := card.node.get_node_or_null(name) as Label3D
-		if part != null: words.append(part.text)
+	if riser_tip: words.append(card.riser.name)
+	else:
+		for name: NodePath in [^"Verb", ^"Member", ^"Title", ^"Fallback"]:
+			var part := card.node.get_node_or_null(name) as Label3D
+			if part != null: words.append(part.text)
 	if words.is_empty(): return
 	if _tip == null:
 		_tip = Node3D.new()
@@ -5820,6 +5903,17 @@ func _hover_tip(id: int, right: bool) -> void:
 		_tip_label.outline_modulate = Color(0.06, 0.07, 0.1, 0.92)
 		_tip.add_child(_tip_label)
 	_tip_label.text = " ".join(words)
+	# Riser's tip is drawn over everything, as the mockup's: the node above stands in it, 3 cm over the node.
+	# Bodies are transparent at the top priority too: sorted as the nearest, it comes after them.
+	_tip_label.no_depth_test = riser_tip
+	_tip_label.sorting_offset = RISER_TIP_SORT if riser_tip else 0.0
+	if riser_tip:
+		# Over the node, turned to the head about the vertical: a node of Riser doesn't turn, its tip does.
+		var over := card.node.position + Vector3(0, card.riser.top + RISER_TIP_GAP, 0)
+		var seen := maxf(over.distance_to(to_local(_head_position)), 1.0)
+		_tip.transform = Transform3D(Basis(Vector3.UP, _yaw_to(to_local(_head_position), over)).scaled(Vector3.ONE * seen), over)
+		_tip.visible = true
+		return
 	var top := card.node.transform * Vector3(0, card.height * 0.5, card.bounds.end.z)
 	var size := maxf(top.distance_to(to_local(_head_position)), 1.0)
 	_tip.transform = Transform3D(card.node.basis.orthonormalized().scaled(Vector3.ONE * size), top + card.node.basis.y.normalized() * LEVEL_TIP_GAP * size)
@@ -5879,6 +5973,7 @@ static func _flat_parts(node: Node, into: Array[GeometryInstance3D]) -> void:
 ## last merge, which merges them again: the code that changes a part merges its card itself, this is the net under
 ## it. For the tests, with [member check_merges] every card is checked each frame and each one found is counted.
 func _merge_changed() -> void:
+	if not _loose.is_empty() and Engine.get_process_frames() - _loose_frame > LOOSE_FRAMES: _settle()
 	if not _watches() or _cards.is_empty() or not is_visible_in_tree(): return
 	var checks := _cards.size() if check_merges else mini(MERGE_CHECKS, _cards.size())
 	for step: int in checks:
