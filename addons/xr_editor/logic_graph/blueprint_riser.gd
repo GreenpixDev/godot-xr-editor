@@ -31,10 +31,12 @@ const LEG := 0.016
 const LEG_STEP := 0.022
 const STEM_RADIUS := 0.0022
 const SHAPE_RADIUS := 0.0085
-## An execution port: its pipe and flange; a fitting's pipes.
-const PIPE_RADIUS := 0.006
-const FLANGE_RADIUS := 0.012
-const FLANGE_DEPTH := 0.005
+## An execution port: its pipe and flange; a fitting's pipes. Thinner than the mockup's 0.006 and 0.012 by
+## a third (the author, 2026-11-30: thinner wires); a tee's knot with them.
+const PIPE_RADIUS := 0.004
+const FLANGE_RADIUS := 0.008
+const FLANGE_DEPTH := 0.0035
+const TEE_KNOT := 0.0075
 const PIPE_STUB := 0.006
 const TEE_DROP := 0.022
 const TEE_ARM := 0.05
@@ -42,14 +44,13 @@ const COMB_STEP := 0.05
 const COMB_LEG := 0.02
 ## How far apart outputs on one end stand (Pipe route Ends).
 const END_STEP := 0.028
-## A port's name flag and a value's block.
+## A port's name flag; the gap before a value's puck. A token lies along its pin, its face across it (its x
+## inwards, its front to the pin's right); a plug's height, a card's.
 const FLAG_HEIGHT := 0.016
 const FLAG_GAP := 0.003
-const VALUE_HEIGHT := 0.018
 const VALUE_GAP := 0.016
-const VALUE_MIN := 0.016
-const VALUE_PER_CHAR := 0.0075
-const VALUE_MAX := 0.06
+const TOKEN_TURN := Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+const TOKEN_PLUG := 0.026
 ## Font sizes of the labels at 0.0007 m a pixel: the name (0.0125 m, down to 0.0095), larger alone; a flag and a value.
 const NAME_SIZE := 18
 const NAME_ALONE := 21
@@ -87,8 +88,11 @@ class Options:
 	var heading := XREFeatureSettings.MEMBER
 	## Port shapes On: shapes by type; else balls.
 	var shapes := false
-	## Values not Window: a value's block on its pin.
+	## Values not Window: a value's token on its pin, a plug with Plugs, else a puck.
 	var values := true
+	var plugs := false
+	## Targets with an adapter (D-059): a Target pin with a member to pick wears its adapter.
+	var adapters := false
 	var names := XREFeatureSettings.ICON_AND_NAME
 	var pure := XREFeatureSettings.DIE_AND_SENSOR
 	var route := XREFeatureSettings.TO_NEIGHBOUR
@@ -101,9 +105,13 @@ class Pin:
 	var stem: MeshInstance3D
 	var shape: MeshInstance3D
 	var flag: Node3D
+	## The value's token on its end, as a card's (the author, 2026-11-30): a plug or a puck as Values says,
+	## its width, whether it is a plug, its middle's x in its own space; the adapter of a Target (D-059).
 	var cube: Node3D
 	var cube_width := 0.0
-	## The value's block as the card's token socket: a ray on it opens the value's input (item 6).
+	var plug := false
+	var token_left := 0.0
+	## The value's token as the card's token socket: a ray on it opens the value's input (item 6).
 	var socket: XREBlueprintCanvas.Socket
 	## The white ring of a pinned pin, at its foot.
 	var ring: MeshInstance3D
@@ -360,7 +368,7 @@ static func _add_fitting(node: Node3D, parts: Parts, block: Dictionary) -> void:
 			_part(node, _mesh(&"disc", 0.028), METAL, Vector3(0, parts.bottom - 0.005, 0))
 		"branch":
 			_pipe(node, Vector3(0, parts.bottom, 0), Vector3(0, parts.bottom - TEE_DROP, 0))
-			_part(node, _mesh(&"knot", 0.011), METAL, Vector3(0, parts.bottom - TEE_DROP, 0))
+			_part(node, _mesh(&"knot", TEE_KNOT), METAL, Vector3(0, parts.bottom - TEE_DROP, 0))
 		"sequence", "switch":
 			# A manifold: down from the node, a bar along its outlets.
 			var outlets := _exec_outputs(block)
@@ -467,18 +475,24 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 			var named := not parts.operator and not name.is_empty() and not (pin.exec and name in ["In", "Then", "Out", "Exec"])
 			if named: pin.flag = _add_flag(pin.root, name)
 			var key: String = spec[2] if spec.size() > 2 else ""
-			if input and not pin.exec and not wired.has(index) and key in tokens:
+			var member := XREBlueprintTokens.member_key(block)
+			if input and options.adapters and key == "target" and kind != "signal" and not wired.has(index) and not member.is_empty():
+				# A Target's adapter (D-059) on its pin's end: the member to pick, the wire to the object out of its end.
+				var shown := XREBlueprintTokens.adapter_text(block)
+				_add_token(pin, null, "", shown, true, XREBlueprintGraph.OBJECT)
+				pin.socket.kind = XREBlueprintCanvas.MEMBER
+				pin.socket.key = member
+				pin.socket.type = XREBlueprintGraph.OBJECT
+				pin.socket.value = shown
+				card.sockets.append(pin.socket)
+			elif input and not pin.exec and not wired.has(index) and key in tokens:
 				var value := XREBlueprintTokens.shown(params.get(key), key, XREBlueprintTokens.expression_of(block, key))
-				pin.cube = _add_cube(pin.root, value, color)
-				pin.cube_width = clampf(VALUE_MIN + value.length() * VALUE_PER_CHAR, VALUE_MIN, VALUE_MAX)
-				pin.socket = XREBlueprintCanvas.Socket.new()
+				_add_token(pin, params.get(key), key, value, options.plugs)
 				pin.socket.kind = XREBlueprintCanvas.TOKEN
 				pin.socket.key = key
-				pin.socket.type = pin.type
+				pin.socket.type = XREBlueprintTokens.color_type(params.get(key), key)
 				pin.socket.port = index
 				pin.socket.value = params.get(key)
-				pin.socket.visual = pin.cube
-				pin.socket.text = pin.cube.get_child(2) as Label3D
 				card.sockets.append(pin.socket)
 			if pin.mode == Mode.BELT:
 				pin.ring = _part(pin.root, _mesh(&"lock", 0.0), Color.WHITE, Vector3.ZERO)
@@ -567,22 +581,32 @@ static func _add_flag(root: Node3D, text: String) -> Node3D:
 	return flag
 
 
-## A value's block on the end of its pin: its text on all four sides, a rim of the type's colour.
-static func _add_cube(root: Node3D, text: String, color: Color) -> Node3D:
-	var cube := Node3D.new()
-	cube.name = "Value"
-	root.add_child(cube)
-	var width := clampf(VALUE_MIN + text.length() * VALUE_PER_CHAR, VALUE_MIN, VALUE_MAX)
-	cube.add_child(XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width, VALUE_HEIGHT, width)), XREBlueprintCanvas.shared_material(color, true)))
-	cube.add_child(XRERig.create_vr_mesh(XREBlueprintCanvas.shared_box(Vector3(width + 0.0004, VALUE_HEIGHT * 0.8, width + 0.0004)), XREBlueprintCanvas.shared_material(VALUE_COLOR, true)))
-	var shown := fit(text, VALUE_SIZE, 11, width * 0.86)
-	for face: int in 4:
-		var turn := Basis(Vector3.UP, face * PI * 0.5)
-		var label := _label(shown[0], int(shown[1]))
-		label.modulate = VALUE_TEXT
-		label.transform = Transform3D(turn, turn * Vector3(0, 0, width * 0.5 + 0.0006))
-		cube.add_child(label)
-	return cube
+## A value's token on the end of [param pin], as a card's (the author, 2026-11-30, in place of the mockup's
+## block): [param value] of [param key] shown as [param shown], a plug with [param plug] else a puck, in the
+## colour of [param type] or the value's. It stands upright along the pin, its face on both sides, as the
+## flag's: readable from either side of the pin. Gives the pin its socket, which the caller fills.
+static func _add_token(pin: Pin, value: Variant, key: String, shown: String, plug: bool, type: int = -1) -> void:
+	var width := XREBlueprintTokens.width(shown)
+	var token := XREBlueprintCanvas.make_token(value, key, width, plug, false, false, type, shown)
+	token.name = "Value"
+	pin.root.add_child(token)
+	pin.cube = token
+	pin.cube_width = width
+	pin.plug = plug
+	pin.token_left = -XREBlueprintCanvas.PLUG_GAP - width * 0.5 if plug else 0.0
+	# Its face and text again on its back, turned about its middle.
+	var back := Transform3D(Basis(Vector3.UP, PI), Vector3(pin.token_left * 2.0, 0, 0))
+	for part: Node in token.get_children():
+		if not (part.has_meta(&"face") or part is Label3D): continue
+		var copy := part.duplicate() as Node3D
+		copy.transform = back * (part as Node3D).transform
+		token.add_child(copy)
+	for part: Node in token.get_children():
+		if part is Label3D: (part as Label3D).double_sided = false
+	pin.socket = XREBlueprintCanvas.Socket.new()
+	pin.socket.visual = token
+	pin.socket.base_scale = token.scale
+	pin.socket.text = token.get_meta(&"text") as Label3D
 
 
 ## Lays [param pin] of [param card] as its fields say — on its belt at its angle, the pin out from where it
@@ -622,11 +646,29 @@ static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 				var width := XREBlueprintCanvas.text_width(pin.flag.get_child(1).get("text") as String, FLAG_SIZE) * 0.5 + 0.014
 				pin.flag.transform = Transform3D(upright, place.affine_inverse() * (place * Vector3(0, 0, length * 0.5) + Vector3(width, 0, 0)))
 	if pin.cube != null:
-		pin.cube.transform = Transform3D(upright, Vector3(0, 0, shape_at + pin.shape_radius + VALUE_GAP * 0.5 + (VALUE_HEIGHT if pin.mode == Mode.LEG else pin.cube_width) * 0.5))
+		# Along the pin, its plug's cap on the pin's end, a puck past it; on a leg upright in the node's axes,
+		# reaching right.
+		var height := TOKEN_PLUG if pin.plug else XREBlueprintTokens.HEIGHT
+		var turn := upright if pin.mode == Mode.LEG else TOKEN_TURN
+		var reach := shape_at if pin.plug else shape_at + pin.shape_radius + VALUE_GAP * 0.5
+		if pin.mode == Mode.LEG: reach += height * 0.5
+		elif not pin.plug: reach += pin.cube_width * 0.5
+		pin.cube.transform = Transform3D(turn, Vector3(0, 0, reach))
+		var middle := place * (pin.cube.transform * Vector3(pin.token_left, 0, 0))
+		# Where an adapter's wire to its object leaves: its far end, in the node's space (D-059).
+		if pin.socket != null and pin.socket.kind == XREBlueprintCanvas.MEMBER:
+			pin.cube.set_meta(&"adapter_end", place * (pin.cube.transform * Vector3(pin.token_left * 2.0, 0, 0)))
 		if pin.socket != null:
-			pin.socket.center = place * pin.cube.position
-			# A box about it whichever way the pin turns.
-			pin.socket.size = Vector3(pin.cube_width * 1.42, VALUE_HEIGHT, pin.cube_width * 1.42)
+			# The bounds of the token as it lies, in the node's space: a box about it any way a pin turned it
+			# took its neighbour's ray.
+			var span := Vector3(pin.cube_width + (XREBlueprintCanvas.PLUG_GAP if pin.plug else 0.0), height + 0.004, XREBlueprintCanvas.PLUG_DEPTH + 0.004)
+			var to_node := place * pin.cube.transform
+			var bounds := AABB(middle, Vector3.ZERO)
+			for corner: int in 8:
+				var sign := Vector3(1 if corner & 1 else -1, 1 if corner & 2 else -1, 1 if corner & 4 else -1)
+				bounds = bounds.expand(to_node * (Vector3(pin.token_left, 0, 0) + span * sign * 0.5))
+			pin.socket.center = bounds.get_center()
+			pin.socket.size = bounds.size
 	if pin.ring != null:
 		pin.ring.visible = pin.pinned and pin.mode == Mode.BELT
 		pin.ring.transform = Transform3D(along, Vector3(0, 0, start + 0.004))
@@ -638,6 +680,11 @@ static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 	card.directions[index] = direction
 	if moved: card.reach_known = false
 	return moved
+
+
+## The shared mesh of a port of [param type]: its shape with [param shapes] (Port shapes On), else a ball.
+static func port_mesh(type: int, shapes: bool) -> Mesh:
+	return _mesh(port_shape(type) if shapes else &"sphere", 0.0)
 
 
 ## The shape of a port of [param type] (D-104 in 3D): bool an octahedron, int a cube, float a ball, text a

@@ -150,10 +150,12 @@ const PURE_SHAPE := &"pure_shape"
 const DIE_AND_SENSOR := &"die_and_sensor"
 const SQUARE_WITH_LEGS := &"square_with_legs"
 ## Riser: a node turned in the hands to look at it — [constant RETURNS] to its orientation when let go, or
-## [constant STAYS] turned, snapped to 90° (docs/graph_3d_inspect.md).
+## [constant STAYS] turned, snapped to 90°, or [constant FREE] turned as let go, about every axis
+## (docs/graph_3d_inspect.md; docs/graph_3d_riser.md, item 11).
 const NODE_TURN := &"node_turn"
 const RETURNS := &"returns"
 const STAYS := &"stays"
+const FREE := &"free"
 ## Which logic graph nodes turn towards the head ([XREBlueprintCanvas], D-115;
 ## with [constant NODE_VOLUME] it took the place of Node display, D-039):
 ## [constant ON] all of them, as Billboard did; only the shorthands — signs,
@@ -546,9 +548,9 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"group": &"riser",
 		"requires": {GRAPH_SPACE: [RISER]},
 		"title": "Node turn",
-		"values": [RETURNS, STAYS],
-		"labels": ["Returns", "Stays"],
-		"hint": "With Riser: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical.",
+		"values": [RETURNS, STAYS, FREE],
+		"labels": ["Returns", "Stays", "Free"],
+		"hint": "With Riser: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical. Free: it stays as you let it go, tilted or upside down too.",
 	},
 	NODE_FACING: {
 		"category": Category.EDITOR,

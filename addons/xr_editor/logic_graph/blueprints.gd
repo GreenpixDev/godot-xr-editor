@@ -3361,10 +3361,11 @@ func _finish_hold(pointer: Pointer, commit: bool) -> void:
 			canvas.preview_transform(pointer.block, pointer.before)
 			canvas.preview_group(pointer.group, pointer.group_starts, Vector3.ZERO)
 	elif pointer.block >= 0:
-		# Riser, Node turn: let go, a node turned in the hands turns back (Returns) or stays at the nearest
-		# 90° about the vertical (Stays), in one step of the history with its move.
-		if commit and canvas.riser() and pointer.turn != Basis.IDENTITY and _document.features.get_value(XREFeatureSettings.NODE_TURN) == XREFeatureSettings.STAYS:
-			canvas.keep_turn(pointer.block, pointer.turn)
+		# Riser, Node turn: let go, a node turned in the hands turns back (Returns), stays at the nearest
+		# 90° about the vertical (Stays) or as let go (Free), in one step of the history with its move.
+		var node_turn: StringName = _document.features.get_value(XREFeatureSettings.NODE_TURN)
+		if commit and canvas.riser() and pointer.turn != Basis.IDENTITY and node_turn != XREFeatureSettings.RETURNS:
+			canvas.keep_turn(pointer.block, pointer.turn, node_turn == XREFeatureSettings.FREE)
 		pointer.turn = Basis.IDENTITY
 		if commit: canvas.commit_move(blueprint, pointer.block)
 		else: canvas.preview_transform(pointer.block, pointer.before)

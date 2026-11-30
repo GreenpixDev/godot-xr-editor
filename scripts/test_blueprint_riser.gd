@@ -42,6 +42,7 @@ func _run() -> void:
 	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
 	_test_cards(doc)
 	_test_riser(doc)
+	_test_parts(doc)
 	_test_move(doc)
 	_test_variants(doc)
 	_test_gestures(doc)
@@ -97,6 +98,9 @@ func _test_spaces_field() -> void:
 	_check(not XREBlueprintGraph.valid_spaces({"riser": {"position": Vector2.ONE}}), "a place in 2D is refused")
 	_check(not XREBlueprintGraph.valid_spaces({"riser": {"pins": {"in:A": "left"}}}), "a pin's angle is a number")
 	_check(not XREBlueprintGraph.valid_spaces([]), "the places are a dictionary")
+	_check(XREBlueprintGraph.valid_spaces({"riser": {"tilt": Quaternion(Vector3.RIGHT, 0.5)}}), "a tilt (Node turn Free) is a quaternion")
+	_check(not XREBlueprintGraph.valid_spaces({"riser": {"tilt": Vector3.ONE}}), "a tilt in angles is refused")
+	_check(not XREBlueprintGraph.valid_spaces({"riser": {"tilt": Quaternion(0, 0, 0, 0)}}), "a tilt of no length is refused")
 	var graph := XREBlueprintGraph.new()
 	graph.nodes = [XREBlueprintGraph.make_node(1, "ready", Vector2.ZERO)]
 	var before := graph.structure_key()
@@ -175,6 +179,58 @@ func _test_riser(doc: XREBlueprintDocument) -> void:
 	_canvas.intersect_ray(_canvas.to_global(port + across.normalized() * 0.2), -across.normalized(), 0.4)
 	_check(_canvas.get_hit_id() == event.id and _canvas.get_hit_port() == 0 and not _canvas.get_hit_input(),
 			"a pin's end picks its port: hit %d port %d input %s wire %d at %s out %s" % [_canvas.get_hit_id(), _canvas.get_hit_port(), _canvas.get_hit_input(), _canvas.get_hit_wire(), port, out])
+
+
+## Parts as on cards (the author, 2026-11-30), with the settings' defaults: a value's plug along its pin, its
+## face on both sides; a Target's adapter, its wire to the object out of its far end; the mockup's solid box,
+## written at its top, read out of its lower belt, its value taken by the ray from any side.
+func _test_parts(doc: XREBlueprintDocument) -> void:
+	_canvas.rebuild(doc.graph)
+	var tokens := 0
+	var plugs := 0
+	var adapters := 0
+	var two_sided := true
+	for card: XREBlueprintCanvas.Card in _cards():
+		if card.riser == null: continue
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.cube == null: continue
+			var labels := 0
+			for part: Node in pin.cube.get_children():
+				if part is Label3D: labels += 1
+			if labels != 2: two_sided = false
+			if pin.socket.kind == XREBlueprintCanvas.MEMBER:
+				adapters += 1
+				var end: Variant = _canvas.adapter_end(card.id)
+				var along := _canvas.port_direction(card.id, true, pin.index)
+				var out := (end as Vector3) - _canvas.port_position(card.id, pin.index, true) if end is Vector3 else Vector3.ZERO
+				_check(out.length() > 0.03 and out.normalized().dot(along) > 0.95, "a Target's adapter lies along its pin, its wire leaves its far end: %s along %s" % [out, along])
+				# The ray coming along the pin onto it takes its member, as on a card (from above, a column's node
+				# over it would take the ray).
+				var on := card.node.transform * pin.socket.center
+				_canvas.intersect_ray(_canvas.to_global(on + along * 0.3), -along, 0.6)
+				_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.MEMBER, "the ray on the adapter takes its member: hit %d kind %d" % [_canvas.get_hit_id(), _canvas.get_hit_socket_kind()])
+				continue
+			tokens += 1
+			if pin.plug and pin.socket.kind == XREBlueprintCanvas.TOKEN: plugs += 1
+	_check(tokens > 0 and plugs == tokens, "a value is a plug on its pin's end, Values Plugs: %d of %d" % [plugs, tokens])
+	_check(adapters >= 2, "each Set Property's Target wears its adapter: %d" % adapters)
+	_check(two_sided, "a token's face and text are on both its sides")
+	var boxes := _canvas.get("_boxes") as XREBlueprintBoxes
+	_check(boxes.box_count() > 0, "the door's variable has its box")
+	if boxes.box_count() == 0: return
+	var name := boxes.box_name(0)
+	var middle := boxes.box_point(name)
+	var size := XREBlueprintBoxes.SOLID_SIZE
+	var write := boxes.box_end(name, middle + Vector3(1, 0, 0), true)
+	_check(write[0].y > middle.y + size.y * 0.5 and write[1].is_equal_approx(Vector3.UP), "a Set writes the box at its top pin")
+	var read := boxes.box_end(name, middle + Vector3(1, 0.3, 0))
+	_check(is_equal_approx(read[0].x, middle.x + size.x * 0.5) and read[0].y < middle.y and read[1].is_equal_approx(Vector3.RIGHT),
+			"a read leaves the box's lower belt level towards its reader: %s %s" % [read[0] - middle, read[1]])
+	for side: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3.LEFT]:
+		boxes.intersect_ray(middle + side * 0.5 + Vector3(0, -0.012, 0), -side, 1.0)
+		_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.TOKEN, "the ray on the box's lower part from %s takes its value" % side)
+	boxes.intersect_ray(middle + Vector3(0.5, 0.015, 0), Vector3.LEFT, 1.0)
+	_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.BODY, "on its lid, the box itself")
 
 
 ## A move: the Riser place alone is written, the first one keeps the layout, undo takes it back.

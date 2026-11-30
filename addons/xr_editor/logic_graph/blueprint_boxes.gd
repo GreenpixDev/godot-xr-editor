@@ -55,6 +55,20 @@ const DRAWER_ROW := 0.022
 ## How see-through a box is, and a box whose variable is in use behind a dim trash.
 const BOX_ALPHA := 0.55
 const USED_TRASH := 0.3
+## Graph space Riser's box (mockup https://claude.ai/artifact/GCwqKcwdApstk2D5BfiFCk, v18): a solid box with
+## no front, a lid of its type's colour darkened over its upper part, its name on the lid and its type and
+## start value under it on all four sides, its edges in its type's colour; read out of its lower belt
+## towards each reader, written at a pin on its top. Its size; the lid's height, how dark; the dark under
+## the lid and its bottom; the edges' width; the belt of its reads under its top; the write pin's stem and port.
+const SOLID_SIZE := Vector3(0.09, 0.05, 0.09)
+const SOLID_LID := 0.021
+const SOLID_LID_SHADE := 0.55
+const SOLID_BODY := Color("151a24")
+const SOLID_BOTTOM := Color("10141c")
+const SOLID_EDGE := 0.0016
+const SOLID_READ := 0.012
+const SOLID_STEM := 0.008
+const SOLID_PORT := 0.007
 
 class Box:
 	## The variable.
@@ -132,6 +146,8 @@ var pick_version := 0
 var _mark_mesh: Mesh
 var _split := false
 var _archetype := false
+## Graph space Riser: solid boxes ([constant SOLID_SIZE]), which turn to nothing.
+var _solid := false
 ## Whether a box's dot and output are shaped by its type (Port shapes, D-104), or circles.
 var _shapes := false
 var _archetype_trash: Material
@@ -162,12 +178,14 @@ func _notification(what: int) -> void:
 ## names the variables blocks refer to. With [param split] a vector's or a
 ## colour's box has an output for each component (D-105). With
 ## [param archetype] the boxes look as archetypes do (D-106); with [param shapes]
-## their dots and outputs have their types' shapes, else they are circles (D-114).
-func rebuild(graph: XREBlueprintGraph, places: Dictionary[String, Vector3], style: StringName, used: Dictionary, split: bool = false, archetype: bool = false, shapes: bool = false) -> void:
+## their dots and outputs have their types' shapes, else they are circles (D-114). With [param solid]
+## (Graph space Riser) every box is the Riser's solid box.
+func rebuild(graph: XREBlueprintGraph, places: Dictionary[String, Vector3], style: StringName, used: Dictionary, split: bool = false, archetype: bool = false, shapes: bool = false, solid: bool = false) -> void:
 	pick_version += 1
 	_split = split
 	_archetype = archetype
 	_shapes = shapes
+	_solid = solid
 	for box: Box in _boxes:
 		remove_child(box.node)
 		box.node.queue_free()
@@ -199,7 +217,7 @@ func face(head: Vector3, facing: bool) -> void:
 
 
 func _orient(box: Box) -> void:
-	if _facing and box.node.is_inside_tree(): box.node.global_basis = XREBlueprintPetals.face(box.node.global_position, _head, Vector3.UP)
+	if _facing and not _solid and box.node.is_inside_tree(): box.node.global_basis = XREBlueprintPetals.face(box.node.global_position, _head, Vector3.UP)
 	else: box.node.basis = Basis.IDENTITY
 	box.node.scale = Vector3.ONE * box.size
 
@@ -226,6 +244,10 @@ func _add_box(variable: String, value: Variant, type: int, point: Vector3, style
 	box.node.position = point
 	add_child(box.node)
 	_orient(box)
+	if _solid:
+		_add_solid(box, expression)
+		_boxes.append(box)
+		return
 	if _archetype:
 		_add_card(box, style, expression)
 		_boxes.append(box)
@@ -276,6 +298,100 @@ func _add_box(variable: String, value: Variant, type: int, point: Vector3, style
 		_add_drawer_switch(box, Vector3(BOX_SIZE.x * 0.5 - 0.01, BOX_SIZE.y * 0.5 + 0.012, BOX_SIZE.z * 0.5))
 		if not box.collapsed: _add_components(box)
 	_boxes.append(box)
+
+
+## Graph space Riser's solid box: see [constant SOLID_SIZE]. Its start value is text on its faces, as the
+## mockup's: the ray on its lower part from any side takes it, as a token.
+func _add_solid(box: Box, expression: String) -> void:
+	var color := XREBlueprintCanvas.type_color(box.category)
+	var size := SOLID_SIZE
+	box.extent = size
+	var body := BoxMesh.new()
+	body.size = size
+	box.node.add_child(XRERig.create_vr_mesh(body, XREBlueprintCanvas.shared_material(SOLID_BODY, true)))
+	var lid_y := size.y * 0.5 - SOLID_LID * 0.5
+	var lid := BoxMesh.new()
+	lid.size = Vector3(size.x + 0.0008, SOLID_LID + 0.0004, size.z + 0.0008)
+	var lid_mesh := XRERig.create_vr_mesh(lid, XREBlueprintCanvas.shared_material(Color(color.r * SOLID_LID_SHADE, color.g * SOLID_LID_SHADE, color.b * SOLID_LID_SHADE), true))
+	lid_mesh.position = Vector3(0, lid_y + 0.0002, 0)
+	box.node.add_child(lid_mesh)
+	var bottom := BoxMesh.new()
+	bottom.size = Vector3(size.x - 0.002, 0.0006, size.z - 0.002)
+	var bottom_mesh := XRERig.create_vr_mesh(bottom, XREBlueprintCanvas.shared_material(SOLID_BOTTOM, true))
+	bottom_mesh.position = Vector3(0, -size.y * 0.5 - 0.0003, 0)
+	box.node.add_child(bottom_mesh)
+	box.node.add_child(XRERig.create_vr_mesh(_solid_edges(size), XREBlueprintCanvas.shared_material(color, true)))
+	# Its name on the lid, its type and start value under it, on each of the four sides.
+	var short := type_string(box.type).to_lower() if box.type in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT] else type_string(box.type)
+	if XREBlueprintCollections.is_collection(box.category): short = XREBlueprintCollections.hint(box.category)
+	var shown := XREBlueprintTokens.shown(box.value, "", expression) if box.value != null else "empty"
+	var name := XREBlueprintRiser.fit(box.name, 18, 12, size.x * 0.88)
+	var value := XREBlueprintRiser.fit("%s = %s" % [short, shown], 15, 10, size.x * 0.88)
+	var value_y := (-size.y * 0.5 + lid_y - SOLID_LID * 0.5) * 0.5
+	for face: int in 4:
+		var turn := Basis(Vector3.UP, face * PI * 0.5)
+		var title := XREBlueprintCanvas.label(str(name[0]), int(name[1]))
+		title.double_sided = false
+		title.transform = Transform3D(turn, turn * Vector3(0, lid_y, size.z * 0.5 + 0.0012))
+		box.node.add_child(title)
+		var text := XREBlueprintCanvas.label(str(value[0]), int(value[1]))
+		text.double_sided = false
+		text.modulate = XREBlueprintRiser.VALUE_TEXT
+		text.transform = Transform3D(turn, turn * Vector3(0, value_y, size.z * 0.5 + 0.0012))
+		box.node.add_child(text)
+		if face == 0: box.token_text = text
+	box.token_point = Vector3(0, value_y, 0)
+	box.token_size = Vector3(size.x, size.y * 0.5, size.z)
+	# Written at a pin on its top, as the mockup's.
+	box.write_point = Vector3(0, size.y * 0.5 + SOLID_STEM + SOLID_PORT, 0)
+	var stem := CylinderMesh.new()
+	stem.top_radius = XREBlueprintRiser.STEM_RADIUS
+	stem.bottom_radius = XREBlueprintRiser.STEM_RADIUS
+	stem.height = SOLID_STEM
+	stem.radial_segments = 8
+	var stem_mesh := XRERig.create_vr_mesh(stem, XREBlueprintCanvas.wire_material(color))
+	stem_mesh.position = Vector3(0, size.y * 0.5 + SOLID_STEM * 0.5, 0)
+	box.node.add_child(stem_mesh)
+	var port := XRERig.create_vr_mesh(XREBlueprintRiser.port_mesh(box.category, _shapes), XREBlueprintCanvas.wire_material(color))
+	port.scale = Vector3.ONE * SOLID_PORT / XREBlueprintRiser.SHAPE_RADIUS
+	port.position = Vector3(0, size.y * 0.5 + SOLID_STEM + SOLID_PORT * 0.55, 0)
+	box.node.add_child(port)
+	# The trash, as an archetype's: over its corner, while the ray is on the box.
+	box.trash_point = Vector3(size.x * 0.5 - 0.016, size.y * 0.5 + XREBlueprintCanvas.TRASH_RISE, size.z * 0.5)
+	box.trash = Node3D.new()
+	box.trash.position = box.trash_point
+	var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _archetype_trash != null else _trash_material)
+	trash.scale = Vector3.ONE * XREBlueprintCanvas.TRASH_SCALE
+	if box.used: trash.transparency = 1.0 - USED_TRASH
+	box.trash.add_child(trash)
+	box.trash.visible = false
+	box.node.add_child(box.trash)
+
+
+static var _solid_meshes: Dictionary[Vector3, Mesh] = {}
+
+
+## One mesh of the twelve edges of a box of [param size].
+static func _solid_edges(size: Vector3) -> Mesh:
+	if _solid_meshes.has(size): return _solid_meshes[size]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half := size * 0.5
+	for axis: int in 3:
+		var bar := BoxMesh.new()
+		var along := Vector3.ONE * SOLID_EDGE
+		along[axis] = size[axis] + SOLID_EDGE
+		bar.size = along
+		var a := (axis + 1) % 3
+		var b := (axis + 2) % 3
+		for corner: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			var at := Vector3.ZERO
+			at[a] = corner.x * half[a]
+			at[b] = corner.y * half[b]
+			surface.append_from(bar, 0, Transform3D(Basis.IDENTITY, at))
+	var mesh := surface.commit()
+	_solid_meshes[size] = mesh
+	return mesh
 
 
 ## An archetypes' box (D-106): see [constant CARD_HEIGHT].
@@ -633,7 +749,7 @@ static func under_material(color: Color) -> StandardMaterial3D:
 ## Shows each box's trash while a ray is on it (D-106), as archetypes' cards do:
 ## [param focused] names the boxes in focus.
 func show_trashes(focused: Array[String]) -> void:
-	if not _archetype: return
+	if not (_archetype or _solid): return
 	pick_version += 1
 	for box: Box in _boxes:
 		if box.trash != null: box.trash.visible = focused.has(box.name)
@@ -721,8 +837,8 @@ func intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> float
 				_hit = index
 				_hit_part = DRAWER
 				continue
-		# An archetypes' trash stands over the box, shown under the ray (D-106).
-		if _archetype and box.trash.visible:
+		# An archetypes' trash stands over the box, shown under the ray (D-106); a Riser box's too.
+		if (_archetype or _solid) and box.trash.visible:
 			var trash_box := AABB(box.trash_point - Vector3(0.012, 0.014, 0.006), Vector3(0.024, 0.028, 0.012))
 			var over := XREBlueprintCanvas._box_distance(local_origin, local_direction, trash_box, nearest)
 			if over >= 0:
@@ -745,10 +861,12 @@ func intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> float
 		_hit_part = BODY
 		var trash := XREBlueprintCanvas._box_distance(local_origin, local_direction, AABB(box.trash_point - Vector3(0.012, 0.014, 0.006), Vector3(0.024, 0.028, 0.012)), INF)
 		var token := XREBlueprintCanvas._box_distance(local_origin, local_direction, AABB(box.token_point - box.token_size * 0.5 - Vector3(0.003, 0.003, 0.003), box.token_size + Vector3(0.006, 0.006, 0.006)), INF) if box.token_size != Vector3.ZERO else -1.0
-		if trash >= 0 and trash <= nearest + box.extent.z and not _archetype:
+		# A Riser box is deep: its value is hit where the ray meets the box, not behind its lid.
+		var depth := 0.002 if _solid else box.extent.z
+		if trash >= 0 and trash <= nearest + depth and not (_archetype or _solid):
 			_hit_part = TRASH
-		elif _hit_items(box, local_origin, local_direction, nearest + box.extent.z): pass
-		elif token >= 0 and token <= nearest + box.extent.z:
+		elif _hit_items(box, local_origin, local_direction, nearest + depth): pass
+		elif token >= 0 and token <= nearest + depth:
 			_hit_part = TOKEN
 	if _hit < 0 or not _hit_part in [ITEM, ITEM_MARK]: _hit_item = -1
 	return nearest if _hit >= 0 else -1.0
@@ -920,6 +1038,17 @@ func box_end(variable: String, toward: Vector3, writes: bool = false) -> Array[V
 		if box.name != variable or variable.is_empty(): continue
 		var center := box.node.position
 		var turn := box.node.basis.orthonormalized()
+		if _solid:
+			# Written at its top pin; read out of its lower belt towards the reader, level, as a pin of a
+			# Riser belt turns to its neighbour.
+			if writes: return [box.node.transform * box.write_point, turn * Vector3.UP]
+			var local := box.node.transform.affine_inverse() * toward
+			var level := Vector2(local.x, local.z)
+			if level.length() < 0.0001: level = Vector2(0, 1)
+			level = level.normalized()
+			var out := minf(box.extent.x * 0.5 / maxf(absf(level.x), 0.0001), box.extent.z * 0.5 / maxf(absf(level.y), 0.0001))
+			var leave := Vector3(level.x, 0, level.y)
+			return [box.node.transform * (leave * out + Vector3(0, -box.extent.y * 0.5 + SOLID_READ, 0)), turn * leave]
 		if _archetype:
 			var end: Array[Vector3] = [box.node.transform * box.read_point, turn * Vector3.RIGHT]
 			if writes: end = [box.node.transform * box.write_point, turn * Vector3.UP]

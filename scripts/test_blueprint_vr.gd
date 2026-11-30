@@ -622,7 +622,7 @@ func _riser_gestures(id: int) -> void:
 	var canvas := _service.canvas
 	var card: XREBlueprintCanvas.Card = null
 	var pointers := _service.get("_pointers") as Array
-	for value: StringName in [XREFeatureSettings.RETURNS, XREFeatureSettings.STAYS]:
+	for value: StringName in [XREFeatureSettings.RETURNS, XREFeatureSettings.STAYS, XREFeatureSettings.FREE]:
 		_document.set_feature(XREFeatureSettings.NODE_TURN, value, XREDocument.Source.PANEL)
 		await _frames()
 		card = _riser_node(id)
@@ -637,9 +637,11 @@ func _riser_gestures(id: int) -> void:
 		_left.set_input(&"grip", 1.0)
 		await _frames()
 		_check((pointers[1] as XREBlueprints.Pointer).turning == pointers[0], "%s: the left grip takes the held node to turn it" % value)
-		_hold_left(center + Vector3(0, 0, 0.12))
+		# Free: up and towards the head, so that the node tilts; the others about the vertical.
+		_hold_left(center + (Vector3(0, 0.085, 0.085) if value == XREFeatureSettings.FREE else Vector3(0, 0, 0.12)))
 		await _frames()
 		_check(not card.node.basis.is_equal_approx(Basis(Vector3.UP, card.yaw)), "%s: the node turns with the left hand" % value)
+		var held := card.node.global_basis.orthonormalized()
 		var stem := card.riser.pins[0].stem
 		_check(card.merge != null and stem.layers != 0, "%s: held, the node is merged but for its pins, which draw themselves" % value)
 		_left.set_input(&"grip", 0.0)
@@ -648,10 +650,19 @@ func _riser_gestures(id: int) -> void:
 		await _frames(8)
 		_check(_riser_node(id).merge != null and _riser_node(id).riser.pins[0].stem.layers == 0, "%s: let go, its pins are merged again" % value)
 		var kept := float(XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("yaw", before))
+		var tilt: Variant = XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("tilt")
 		if value == XREFeatureSettings.RETURNS:
 			_check(is_equal_approx(kept, before), "Returns: let go, the node keeps its yaw: %f from %f" % [kept, before])
-		else:
+		elif value == XREFeatureSettings.STAYS:
 			_check(absf(absf(angle_difference(before, kept)) - PI * 0.5) < 0.01, "Stays: let go, it keeps a quarter turn about the vertical: %f from %f" % [kept, before])
+			_check(tilt == null, "Stays: no tilt kept")
+		else:
+			var now := _riser_node(id).node.global_basis.orthonormalized()
+			_check(tilt is Quaternion and is_equal_approx(kept, before), "Free: let go, the turn is kept as a tilt after the yaw: %s" % str(tilt))
+			_check(now.y.dot(Vector3.UP) < 0.95 and now.y.dot(held.y) > 0.999 and now.x.dot(held.x) > 0.999, "Free: the rebuilt node stands tilted as it was let go: up %s, held up %s" % [now.y, held.y])
+			# A tilted node's belts are laid in its own axes: its pins still leave its collars.
+			var pin := _riser_node(id).riser.pins[0]
+			_check(absf(pin.root.transform.origin.y) > 0.01, "Free: a pin stands on its collar in the node's axes")
 		while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
 		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 		_left.invalidate_pose(&"grip")

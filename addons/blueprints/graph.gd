@@ -1583,8 +1583,8 @@ func _validate_call(block: Dictionary) -> PackedStringArray:
 
 ## Bends of a connection (D-081): finite points, at most [constant MAX_BENDS].
 ## Whether [param spaces] is a [constant VR_SPACES] entry: a Dictionary of spaces by name, each with an
-## optional finite Vector3 [code]position[/code], a finite number [code]yaw[/code] and [code]pins[/code],
-## a Dictionary of port keys to finite angles.
+## optional finite Vector3 [code]position[/code], a finite number [code]yaw[/code], a finite Quaternion
+## [code]tilt[/code] and [code]pins[/code], a Dictionary of port keys to finite angles.
 static func valid_spaces(spaces: Variant) -> bool:
 	if not spaces is Dictionary: return false
 	for space: Variant in spaces as Dictionary:
@@ -1593,6 +1593,7 @@ static func valid_spaces(spaces: Variant) -> bool:
 		var entry := place as Dictionary
 		if entry.has("position") and (not entry["position"] is Vector3 or not (entry["position"] as Vector3).is_finite()): return false
 		if entry.has("yaw") and (not typeof(entry["yaw"]) in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(entry["yaw"]))): return false
+		if entry.has("tilt") and (not entry["tilt"] is Quaternion or not (entry["tilt"] as Quaternion).is_finite() or (entry["tilt"] as Quaternion).length() < 0.5): return false
 		if entry.has("pins"):
 			if not entry["pins"] is Dictionary: return false
 			for key: Variant in entry["pins"] as Dictionary:

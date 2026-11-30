@@ -623,6 +623,23 @@ func _shot_riser(head: Vector3) -> void:
 	print("shot_blueprint_vr: the tip under the ray says '%s'" % canvas.tip_text())
 	await _shot("46_riser_tip")
 	_aim(Vector3(-50, 0, 0), Vector3.BACK)
+	# Node turn Free: the named node tilted as a hand would let it go, from two sides; then back.
+	canvas.keep_turn(named.id, Basis(Vector3.RIGHT, 0.6) * Basis(Vector3.BACK, 0.45), true)
+	await _frames(4)
+	for side: Array in [["a", 0.0], ["b", PI * 0.5]]:
+		var at := named.node.global_position
+		_look(at + front.rotated(Vector3.UP, side[1] as float) * 0.34 + Vector3.UP * 0.06, at)
+		await _frames(4)
+		await _shot("49_riser_tilt_%s" % side[0])
+	canvas.preview_transform(named.id, named.node.transform)
+	await _frames(4)
+	# The variables' solid boxes (the mockup's), close.
+	var boxes := canvas.get("_boxes") as XREBlueprintBoxes
+	for index: int in mini(boxes.box_count(), 2):
+		var at := canvas.to_global(boxes.box_point(boxes.box_name(index)))
+		_look(at + front.rotated(Vector3.UP, PI * 0.2) * 0.28 + Vector3.UP * 0.08, at)
+		await _frames(4)
+		await _shot("49_riser_box_%d" % index)
 	# Each value of Riser's variants (item 8), from the corner 45° and close to a node they change.
 	for key: StringName in [XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT, XREFeatureSettings.BELT_PORTS]:
 		var before := _document.features.get_value(key)
