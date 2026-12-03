@@ -204,6 +204,10 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 				var along := _canvas.port_direction(card.id, true, pin.index)
 				var out := (end as Vector3) - _canvas.port_position(card.id, pin.index, true) if end is Vector3 else Vector3.ZERO
 				_check(out.length() > 0.03 and out.normalized().dot(along) > 0.95, "a Target's adapter lies along its pin, its wire leaves its far end: %s along %s" % [out, along])
+				# No gap: the wire starts where the adapter's body ends.
+				var body := (pin.cube.get_child(0) as MeshInstance3D).mesh.get_aabb()
+				var far := card.node.transform * (pin.root.transform * (pin.cube.transform * Vector3(body.position.x, 0, 0)))
+				_check((end as Vector3).distance_to(far) < 0.001, "the wire to the object starts on the adapter's far end: %.1f mm off" % ((end as Vector3).distance_to(far) * 1000.0))
 				# The ray coming along the pin onto it takes its member, as on a card (from above, a column's node
 				# over it would take the ray).
 				var on := card.node.transform * pin.socket.center
@@ -215,6 +219,21 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 	_check(tokens > 0 and plugs == tokens, "a value is a plug on its pin's end, Values Plugs: %d of %d" % [plugs, tokens])
 	_check(adapters >= 2, "each Set Property's Target wears its adapter: %d" % adapters)
 	_check(two_sided, "a token's face and text are on both its sides")
+	_check_token_faces("Plugs")
+	var s := XREFeatureSettings
+	_canvas.set_parameter_modes(s.PUCKS, s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
+	_canvas.rebuild(doc.graph)
+	_check_token_faces("Pucks")
+	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
+	_canvas.rebuild(doc.graph)
+	for card: XREBlueprintCanvas.Card in _cards():
+		for socket: XREBlueprintCanvas.Socket in card.sockets:
+			if card.riser == null or socket.kind != XREBlueprintCanvas.TOKEN: continue
+			_canvas.preview_token(card.id, socket.key, null, "7.5 s")
+			var behind := socket.text.get_meta(&"back") as Label3D
+			_check(socket.text.text == "7.5 s" and behind.text == "7.5 s", "a value turned shows on both sides: %s, %s" % [socket.text.text, behind.text])
+			_canvas.rebuild(doc.graph)
+			return
 	var boxes := _canvas.get("_boxes") as XREBlueprintBoxes
 	_check(boxes.box_count() > 0, "the door's variable has its box")
 	if boxes.box_count() == 0: return
@@ -231,6 +250,28 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 		_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.TOKEN, "the ray on the box's lower part from %s takes its value" % side)
 	boxes.intersect_ray(middle + Vector3(0.5, 0.015, 0), Vector3.LEFT, 1.0)
 	_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.BODY, "on its lid, the box itself")
+
+
+## Each token of a pin is centred on it, a face of it lying on each side of its body, none off it.
+func _check_token_faces(values: String) -> void:
+	var seen := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		if card.riser == null: continue
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.cube == null: continue
+			seen += 1
+			var body := (pin.cube.get_child(0) as MeshInstance3D).mesh.get_aabb()
+			var front := 0
+			var behind := 0
+			for part: Node in pin.cube.get_children():
+				if not part.has_meta(&"face"): continue
+				var face := part as MeshInstance3D
+				var bounds := face.transform * face.mesh.get_aabb()
+				if absf(bounds.position.z - body.end.z) < 0.0002: front += 1
+				if absf(bounds.end.z - body.position.z) < 0.0002: behind += 1
+			_check(absf(body.get_center().z) < 0.0002 and front == 1 and behind == 1,
+					"%s: a token's faces lie on its body, centred on the pin: body %s, %d in front, %d behind" % [values, body, front, behind])
+	_check(seen > 0, "%s: the door's nodes have tokens" % values)
 
 
 ## A move: the Riser place alone is written, the first one keeps the layout, undo takes it back.

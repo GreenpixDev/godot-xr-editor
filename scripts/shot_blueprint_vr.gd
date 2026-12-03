@@ -633,6 +633,19 @@ func _shot_riser(head: Vector3) -> void:
 		await _shot("49_riser_tilt_%s" % side[0])
 	canvas.preview_transform(named.id, named.node.transform)
 	await _frames(4)
+	# A value's token and a Target's adapter close, aslant from both sides: a face off its body shows there.
+	var taken: Array[int] = []
+	for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+		if card.riser == null: continue
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.cube == null or pin.socket.kind in taken: continue
+			taken.append(pin.socket.kind)
+			var at := card.node.global_transform * pin.socket.center
+			var turn := pin.cube.global_basis.orthonormalized()
+			for side: Array in [["a", 1.0], ["b", -1.0]]:
+				_look(at + (turn.z * (side[1] as float) * 0.55 + turn.x * 0.75 + Vector3.UP * 0.35).normalized() * 0.16, at)
+				await _frames(4)
+				await _shot("49_riser_token_%d_%s" % [pin.socket.kind, side[0]])
 	# The variables' solid boxes (the mockup's), close.
 	var boxes := canvas.get("_boxes") as XREBlueprintBoxes
 	for index: int in mini(boxes.box_count(), 2):

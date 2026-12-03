@@ -5271,7 +5271,10 @@ func hide_token(id: int, key: String, hidden: bool = true) -> void:
 func preview_token(id: int, key: String, value: Variant, shown: String = "") -> void:
 	_pick_version += 1
 	var socket := _socket(id, key)
-	if socket != null and socket.text != null: socket.text.text = shown if not shown.is_empty() else XREBlueprintTokens.text(value, key)
+	if socket != null and socket.text != null:
+		socket.text.text = shown if not shown.is_empty() else XREBlueprintTokens.text(value, key)
+		# A Riser token says its value on its back too.
+		if socket.text.has_meta(&"back"): (socket.text.get_meta(&"back") as Label3D).text = socket.text.text
 	_merge_ids(id, -1)
 
 
@@ -7307,21 +7310,21 @@ func _add_token(card: Card, key: String, value: Variant, port: int, row: int, af
 ## square cap with [param square]). Under a wire it is [param faded]. Its
 ## label is its "text" metadata. The body and the front are one mesh each,
 ## shared by tokens of the same size.
-static func make_token(value: Variant, key: String, width: float, plug: bool, square: bool, faded: bool, type: int = -1, shown: String = "") -> Node3D:
+static func make_token(value: Variant, key: String, width: float, plug: bool, square: bool, faded: bool, type: int = -1, shown: String = "", centred: bool = false) -> Node3D:
 	var token := Node3D.new()
 	token.name = "Token"
 	var border := type_color(type if type >= 0 else XREBlueprintTokens.color_type(value, key))
 	var alpha := FADED if faded else 1.0
 	var height := 0.026 if plug else XREBlueprintTokens.HEIGHT
 	var depth := PLUG_DEPTH if plug else PUCK_DEPTH
-	var shapes := _token_meshes(width, height, depth, plug, square)
+	var shapes := _token_meshes(width, height, depth, plug, square, centred)
 	var body := XRERig.create_vr_mesh(shapes[0], _token_shaded(Color(border, alpha)))
 	token.add_child(body)
 	var face := XRERig.create_vr_mesh(shapes[1], _token_material(Color(TOKEN_FACE, alpha)))
 	face.set_meta(&"face", true)
 	token.add_child(face)
 	var left := -PLUG_GAP - width * 0.5 if plug else 0.0
-	var front := depth * 0.5 + 0.0009 + (depth * 0.5 if plug else 0.0)
+	var front := depth * 0.5 + 0.0009 + (depth * 0.5 if plug and not centred else 0.0)
 	var text := label(shown if not shown.is_empty() else XREBlueprintTokens.text(value, key), 16)
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	text.position = Vector3(left, 0, front + 0.0003)
@@ -7345,11 +7348,13 @@ static var _token_shapes: Dictionary[String, Array] = {}
 
 
 ## The body and the front of a token of this size, built once for each size.
-static func _token_meshes(width: float, height: float, depth: float, plug: bool, square: bool) -> Array:
-	var key := "%d:%d:%d:%s:%s" % [roundi(width * 1000.0), roundi(height * 1000.0), roundi(depth * 1000.0), plug, square]
+static func _token_meshes(width: float, height: float, depth: float, plug: bool, square: bool, centred: bool) -> Array:
+	var key := "%d:%d:%d:%s:%s:%s" % [roundi(width * 1000.0), roundi(height * 1000.0), roundi(depth * 1000.0), plug, square, centred]
 	if _token_shapes.has(key): return _token_shapes[key]
 	var left := -PLUG_GAP - width * 0.5 if plug else 0.0
-	var center_z := depth * 0.5 if plug else 0.0
+	var center_z := depth * 0.5 if plug and not centred else 0.0
+	# The neck and the cap of a plug lie on a card's face; of a centred one, in its middle.
+	var neck_z := 0.0 if centred else 0.003
 	var body := SurfaceTool.new()
 	body.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_append_pill(body, Vector3(left, 0, center_z), width, height, depth)
@@ -7359,18 +7364,18 @@ static func _token_meshes(width: float, height: float, depth: float, plug: bool,
 		neck.bottom_radius = 0.0045
 		neck.height = PLUG_GAP
 		neck.radial_segments = 12
-		body.append_from(neck, 0, Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(-PLUG_GAP * 0.5, 0, 0.003)))
+		body.append_from(neck, 0, Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(-PLUG_GAP * 0.5, 0, neck_z)))
 		if square:
 			var box := BoxMesh.new()
 			box.size = Vector3(0.017, 0.017, 0.006)
-			body.append_from(box, 0, Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.003)))
+			body.append_from(box, 0, Transform3D(Basis.IDENTITY, Vector3(0, 0, neck_z)))
 		else:
 			var disc := CylinderMesh.new()
 			disc.top_radius = PORT_RADIUS * 1.05
 			disc.bottom_radius = PORT_RADIUS * 1.05
 			disc.height = 0.006
 			disc.radial_segments = 24
-			body.append_from(disc, 0, Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 0, 0.003)))
+			body.append_from(disc, 0, Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 0, neck_z)))
 	body.generate_normals()
 	var face := SurfaceTool.new()
 	face.begin(Mesh.PRIMITIVE_TRIANGLES)

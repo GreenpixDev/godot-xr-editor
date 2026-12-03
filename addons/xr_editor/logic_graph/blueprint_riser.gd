@@ -587,20 +587,22 @@ static func _add_flag(root: Node3D, text: String) -> Node3D:
 ## flag's: readable from either side of the pin. Gives the pin its socket, which the caller fills.
 static func _add_token(pin: Pin, value: Variant, key: String, shown: String, plug: bool, type: int = -1) -> void:
 	var width := XREBlueprintTokens.width(shown)
-	var token := XREBlueprintCanvas.make_token(value, key, width, plug, false, false, type, shown)
+	# Centred on the pin: a plug of a card lies in front of its origin, the card's face.
+	var token := XREBlueprintCanvas.make_token(value, key, width, plug, false, false, type, shown, true)
 	token.name = "Value"
 	pin.root.add_child(token)
 	pin.cube = token
 	pin.cube_width = width
 	pin.plug = plug
 	pin.token_left = -XREBlueprintCanvas.PLUG_GAP - width * 0.5 if plug else 0.0
-	# Its face and text again on its back, turned about its middle.
+	# All but its body (the first part) again on its back, turned about its middle.
 	var back := Transform3D(Basis(Vector3.UP, PI), Vector3(pin.token_left * 2.0, 0, 0))
-	for part: Node in token.get_children():
-		if not (part.has_meta(&"face") or part is Label3D): continue
+	var front := token.get_meta(&"text") as Label3D
+	for part: Node in token.get_children().slice(1):
 		var copy := part.duplicate() as Node3D
 		copy.transform = back * (part as Node3D).transform
 		token.add_child(copy)
+		if part == front: front.set_meta(&"back", copy)
 	for part: Node in token.get_children():
 		if part is Label3D: (part as Label3D).double_sided = false
 	pin.socket = XREBlueprintCanvas.Socket.new()
@@ -657,7 +659,7 @@ static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 		var middle := place * (pin.cube.transform * Vector3(pin.token_left, 0, 0))
 		# Where an adapter's wire to its object leaves: its far end, in the node's space (D-059).
 		if pin.socket != null and pin.socket.kind == XREBlueprintCanvas.MEMBER:
-			pin.cube.set_meta(&"adapter_end", place * (pin.cube.transform * Vector3(pin.token_left * 2.0, 0, 0)))
+			pin.cube.set_meta(&"adapter_end", place * (pin.cube.transform * Vector3(pin.token_left - pin.cube_width * 0.5, 0, 0)))
 		if pin.socket != null:
 			# The bounds of the token as it lies, in the node's space: a box about it any way a pin turned it
 			# took its neighbour's ray.
