@@ -149,9 +149,20 @@ const NAME_ON_AIM := &"name_on_aim"
 const PURE_SHAPE := &"pure_shape"
 const DIE_AND_SENSOR := &"die_and_sensor"
 const SQUARE_WITH_LEGS := &"square_with_legs"
-## Riser: a node turned in the hands to look at it — [constant RETURNS] to its orientation when let go, or
-## [constant STAYS] turned, snapped to 90°, or [constant FREE] turned as let go, about every axis
-## (docs/graph_3d_inspect.md; docs/graph_3d_riser.md, item 11).
+## Riser: what the grip on a node does (the author, 2026-12-03). [constant AS_OBJECT]: it carries the node
+## and turns it with the hand, as a scene object, and the node stays so. [constant UPRIGHT], as before: it
+## carries the node as it stands; the other hand turns it ([constant NODE_TURN]).
+const NODE_GRAB := &"node_grab"
+const AS_OBJECT := &"as_object"
+const UPRIGHT := &"upright"
+## Riser: what the trigger that selects one node does besides. [constant TO_HAND]: the node comes to that
+## hand and stays by it, the other hand's grip turns it as a ball, till the selection goes; then it goes back
+## as it was. [constant OFF]: nothing moves.
+const NODE_INSPECT := &"node_inspect"
+const TO_HAND := &"to_hand"
+## Riser with [constant UPRIGHT]: a node turned in the hands to look at it — [constant RETURNS] to its
+## orientation when let go, or [constant STAYS] turned, snapped to 90°, or [constant FREE] turned as let go,
+## about every axis (docs/graph_3d_inspect.md; docs/graph_3d_riser.md, item 11).
 const NODE_TURN := &"node_turn"
 const RETURNS := &"returns"
 const STAYS := &"stays"
@@ -543,14 +554,32 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"labels": ["Die and sensor", "Square with legs"],
 		"hint": "With Riser. Die and sensor: an operator a die with its sign, a getter a sensor, pins on collars. Square with legs: a cube, inputs as legs on top, the result a leg below; it faces you when made.",
 	},
-	NODE_TURN: {
+	NODE_GRAB: {
 		"category": Category.EDITOR,
 		"group": &"riser",
 		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node grab",
+		"values": [AS_OBJECT, UPRIGHT],
+		"labels": ["As object", "Upright"],
+		"hint": "With Riser: what the grip on a node does. As object: it moves and turns the node with your hand, as a scene object, and the node stays so. Upright: it moves the node as it stands; the other hand turns it, see Node turn.",
+	},
+	NODE_INSPECT: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node inspect",
+		"values": [TO_HAND, OFF],
+		"labels": ["To hand", "Off"],
+		"hint": "With Riser: To hand: the trigger that selects a node brings it to that hand, and the other hand's grip, anywhere, turns it as a ball. Trigger again, on another node or past the graph, and it goes back as it was. Off: the trigger only selects.",
+	},
+	NODE_TURN: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER], NODE_GRAB: [UPRIGHT]},
 		"title": "Node turn",
 		"values": [RETURNS, STAYS, FREE],
 		"labels": ["Returns", "Stays", "Free"],
-		"hint": "With Riser: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical. Free: it stays as you let it go, tilted or upside down too.",
+		"hint": "With Node grab Upright: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical. Free: it stays as you let it go, tilted or upside down too.",
 	},
 	NODE_FACING: {
 		"category": Category.EDITOR,

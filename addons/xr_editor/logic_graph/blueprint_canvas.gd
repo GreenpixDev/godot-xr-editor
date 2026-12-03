@@ -1664,6 +1664,41 @@ func turn_held(id: int, turn: Basis, contact: Vector3, local_contact: Vector3) -
 	update_wires()
 
 
+## Node grab As object: the held node [param id] turned by [param turn] — the hand's turn since it took
+## it — from its own orientation, about the point [param local_contact] of it the hand holds at
+## [param contact] (global); [method commit_move] keeps the orientation.
+func preview_carry(id: int, turn: Basis, contact: Vector3, local_contact: Vector3) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return
+	_pick_version += 1
+	card.held_frame = Engine.get_process_frames()
+	card.yaw = card.block_yaw
+	card.tilt = card.block_tilt
+	_orient(card)
+	var yaw := Basis(Vector3.UP, card.yaw)
+	card.node.global_basis = turn * card.node.global_basis
+	card.tilt = (yaw.inverse() * card.node.basis.orthonormalized()).orthonormalized()
+	card.node.global_position = contact - card.node.global_basis * local_contact
+	_lay_held([id])
+	update_wires()
+
+
+## Node inspect: shows the Riser node [param id] the part [param amount] (0 to 1) of the way from its place
+## to [param center] (global), turned that part of [param turn] from its own orientation, its pins as they
+## are; with 0 it stands at its place again. Nothing is kept.
+func preview_inspect(id: int, center: Vector3, turn: Basis, amount: float) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return
+	_pick_version += 1
+	card.node.position = card.base
+	_orient(card)
+	if amount > 0.0:
+		var home := card.node.global_transform
+		var part := Basis(Quaternion.IDENTITY.slerp(turn.get_rotation_quaternion(), amount))
+		card.node.global_transform = Transform3D(part * home.basis, home.origin.lerp(center, amount))
+	update_wires()
+
+
 ## Node turn Stays: the held node keeps [param turn]'s turn about the vertical to the nearest 90°, for
 ## its commit; the rest of the turn goes. With [param free] (Node turn Free) it keeps the whole turn,
 ## about every axis, after its yaw.

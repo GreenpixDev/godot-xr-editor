@@ -633,6 +633,15 @@ func _shot_riser(head: Vector3) -> void:
 		await _shot("49_riser_tilt_%s" % side[0])
 	canvas.preview_transform(named.id, named.node.transform)
 	await _frames(4)
+	# Node inspect (D-185): the node by a right hand at the hip, ahead of its aim, as the head sees it.
+	var hand_at := head + front.rotated(Vector3.UP, PI) * 0.3 + Vector3.DOWN * 0.25 + front.cross(Vector3.DOWN) * 0.15
+	var by_hand := hand_at + front.rotated(Vector3.UP, PI) * XREBlueprints.INSPECT_REACH
+	canvas.preview_inspect(named.id, by_hand, Basis(Vector3.UP, 0.6) * Basis(Vector3.RIGHT, 0.4), 1.0)
+	_look(head, by_hand)
+	await _frames(4)
+	await _shot("49_riser_inspect")
+	canvas.preview_inspect(named.id, by_hand, Basis.IDENTITY, 0.0)
+	await _frames(4)
 	# A value's token and a Target's adapter close, aslant from both sides: a face off its body shows there.
 	var taken: Array[int] = []
 	for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:

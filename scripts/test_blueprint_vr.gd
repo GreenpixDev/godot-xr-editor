@@ -610,9 +610,16 @@ func _test_riser_hands() -> void:
 	await _frames(6)
 	var id: int = _service.blueprint.graph.nodes.back()["id"]
 	_check(_riser_node(id) != null, "a Delay stands as a Riser node")
-	if _riser_node(id) != null: await _riser_gestures(id)
+	if _riser_node(id) != null:
+		_document.set_feature(XREFeatureSettings.NODE_GRAB, XREFeatureSettings.UPRIGHT, XREDocument.Source.PANEL)
+		await _riser_gestures(id)
+		_document.set_feature(XREFeatureSettings.NODE_GRAB, XREFeatureSettings.AS_OBJECT, XREDocument.Source.PANEL)
+		await _frames()
+		await _riser_object_grip(id)
+		await _riser_inspect(id)
 	while _service.blueprint.history.get_version() > start: _service.blueprint.undo()
-	_document.set_feature(XREFeatureSettings.NODE_TURN, XREFeatureSettings.get_default(XREFeatureSettings.NODE_TURN), XREDocument.Source.PANEL)
+	for key: StringName in [XREFeatureSettings.NODE_TURN, XREFeatureSettings.NODE_GRAB, XREFeatureSettings.NODE_INSPECT]:
+		_document.set_feature(key, XREFeatureSettings.get_default(key), XREDocument.Source.PANEL)
 	_aim(Vector3(5, 4, -2))
 	_check(_document.set_feature(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.CARDS, XREDocument.Source.PANEL), "Graph space back to Cards")
 	await _frames(6)
@@ -697,6 +704,135 @@ func _riser_node(id: int) -> XREBlueprintCanvas.Card:
 	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
 		if card.riser != null and card.id == id: return card
 	return null
+
+
+## Node grab As object (D-185): the grip carries a node and turns it with the hand's turn, and it stays
+## so in one step of the history; the other hand's grip adds nothing.
+func _riser_object_grip(id: int) -> void:
+	var canvas := _service.canvas
+	var pointers := _service.get("_pointers") as Array
+	var card := _riser_node(id)
+	var version := _service.blueprint.history.get_version()
+	var start := card.node.global_basis.orthonormalized()
+	var center := card.node.global_position
+	_aim(center)
+	await _frames()
+	var wrist := _rig.right_hand.global_basis.orthonormalized()
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	_check((pointers[0] as XREBlueprints.Pointer).block == id, "As object: the right ray holds the node")
+	_hold_left(center + Vector3(0.12, 0, 0))
+	_left.set_input(&"grip", 1.0)
+	await _frames()
+	_check((pointers[1] as XREBlueprints.Pointer).turning == null, "As object: the other hand's grip adds no turn")
+	_left.set_input(&"grip", 0.0)
+	_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	_left.invalidate_pose(&"grip")
+	# The wrist rolls and tips, the hand where it is.
+	_right.set_pose(&"aim", Transform3D(Basis(Vector3.RIGHT, 0.3) * Basis(Vector3.BACK, 1.1), center + Vector3(0, 0, 0.4)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await _frames()
+	var want := _rig.right_hand.global_basis.orthonormalized() * wrist.inverse() * start
+	_check(_same_turn(_riser_node(id).node.global_basis, want), "As object: the node turns as the wrist does")
+	_right.set_input(&"grip", 0.0)
+	await _frames(8)
+	var place := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE)
+	_check(_service.blueprint.history.get_version() == version + 1 and place.get("tilt") is Quaternion, "As object: let go, the turn is kept, one step: %s" % place)
+	_check(_same_turn(_riser_node(id).node.global_basis, want), "As object: the node stands as it was let go")
+	_service.blueprint.undo()
+	await _frames(6)
+	_check(_same_turn(_riser_node(id).node.global_basis, start), "As object: undo stands it back")
+
+
+## Node inspect To hand (D-185): a trigger on a node brings it to that hand, which it follows; the other
+## hand's grip turns it as a ball; a trigger again, on another node or past the graph puts it back as it
+## was, with no step of the history. Off, the trigger only selects.
+func _riser_inspect(id: int) -> void:
+	var canvas := _service.canvas
+	var pointers := _service.get("_pointers") as Array
+	var version := _service.blueprint.history.get_version()
+	var home := _riser_node(id).node.global_transform
+	var kept := str(_service.blueprint.graph.find_node(id).get(XREBlueprintGraph.VR_SPACES))
+	await _click(home.origin)
+	await _inspected(1.0)
+	var near := _rig.right_hand.global_position - _rig.right_hand.global_basis.z.normalized() * XREBlueprints.INSPECT_REACH
+	_check(_service.get("_inspect_id") == id and (_service.get("_selected_blocks") as Array) == [id], "a trigger on a node selects it and takes it to the hand")
+	_check(_riser_node(id).node.global_position.distance_to(near) < 0.002, "it stands just ahead of that hand: %s for %s" % [_riser_node(id).node.global_position, near])
+	_right.set_pose(&"aim", Transform3D(Basis.IDENTITY, home.origin + Vector3(0.15, 0.1, 0.5)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await _frames()
+	near = _rig.right_hand.global_position - _rig.right_hand.global_basis.z.normalized() * XREBlueprints.INSPECT_REACH
+	_check(_riser_node(id).node.global_position.distance_to(near) < 0.002, "it follows the hand")
+	_hold_left(near + Vector3(0.3, 0, 0))
+	await _frames()
+	_left.set_input(&"grip", 1.0)
+	await _frames()
+	_check((pointers[1] as XREBlueprints.Pointer).inspect_turning, "the other hand's grip, off the node, takes it to turn")
+	_hold_left(near + Vector3(0, 0, 0.3))
+	await _frames()
+	_left.set_input(&"grip", 0.0)
+	await _frames()
+	var turned := Basis(Vector3.UP, -PI * 0.5) * home.basis.orthonormalized()
+	_check(_same_turn(_riser_node(id).node.global_basis, turned), "it turns as a ball, a quarter turn, and stays so by the hand")
+	_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	_left.invalidate_pose(&"grip")
+	await _pull_trigger()
+	await _inspected(0.0)
+	_check(_service.get("_inspect_id") == -1 and (_service.get("_selected_blocks") as Array).is_empty(), "its hand's trigger again lets it go")
+	_check(_riser_node(id).node.global_transform.is_equal_approx(home), "it is back as it was")
+	_check(_service.blueprint.history.get_version() == version and str(_service.blueprint.graph.find_node(id).get(XREBlueprintGraph.VR_SPACES)) == kept, "inspecting keeps nothing")
+	# Another node, by the other hand: the first goes back, the other comes to that hand.
+	var other := -1
+	for candidate: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+		if candidate.riser != null and candidate.id != id and candidate.node.global_position.distance_to(home.origin) > 0.15: other = candidate.id
+	_check(other >= 0, "the graph has another node")
+	if other >= 0:
+		await _click(home.origin)
+		await _inspected(1.0)
+		var there := _riser_node(other).node.global_transform
+		var from := there.origin + Vector3(0, 0, 0.4)
+		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, from), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		await _frames()
+		_left.set_input(&"trigger", 1.0)
+		await _frames()
+		_left.set_input(&"trigger", 0.0)
+		await _frames()
+		await _inspected(1.0)
+		_check(_service.get("_inspect_id") == other and _service.get("_inspect_pointer") == pointers[1], "a trigger on another node takes that one to its hand: %s" % _service.get("_inspect_id"))
+		_check(_riser_node(id).node.global_transform.is_equal_approx(home), "and the first goes back")
+		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		await _frames()
+		await _click(Vector3(5, 4, -2))
+		_check(_service.get("_inspect_pointer") == null or _service.get("_inspect_pointer") == pointers[1], "past the graph")
+		await _inspected(0.0)
+		_check(_service.get("_inspect_id") == -1 and _riser_node(other).node.global_transform.is_equal_approx(there), "a trigger past the graph puts the node back")
+	_document.set_feature(XREFeatureSettings.NODE_INSPECT, XREFeatureSettings.OFF, XREDocument.Source.PANEL)
+	await _click(home.origin)
+	await _frames(12)
+	_check((_service.get("_selected_blocks") as Array) == [id] and _service.get("_inspect_id") == -1 and _riser_node(id).node.global_transform.is_equal_approx(home), "Node inspect Off: the trigger only selects")
+	_service.select_block(-1)
+	await _frames()
+
+
+## Waits till the node by a hand is there ([param amount] 1) or the one sent back is at its place (0).
+func _inspected(amount: float) -> void:
+	for frame: int in 900:
+		await get_tree().process_frame
+		if amount > 0.0 and float(_service.get("_inspect_amount")) >= 1.0 and int(_service.get("_inspect_id")) >= 0 and frame > 2: return
+		if amount <= 0.0 and int(_service.get("_back_id")) < 0 and frame > 2: return
+
+
+## The right trigger pressed and let go where the right hand is.
+func _pull_trigger() -> void:
+	_right.set_input(&"trigger", 1.0)
+	await _frames()
+	_right.set_input(&"trigger", 0.0)
+	await _frames()
+
+
+## Whether [param basis] is [param want], scale aside.
+func _same_turn(basis: Basis, want: Basis) -> bool:
+	var a := basis.orthonormalized()
+	var b := want.orthonormalized()
+	return a.x.dot(b.x) > 0.999 and a.y.dot(b.y) > 0.999
 
 
 ## The left hand, its grip and its aim, at [param point], pointing down.
