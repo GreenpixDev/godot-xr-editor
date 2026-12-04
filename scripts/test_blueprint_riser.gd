@@ -216,6 +216,7 @@ func _test_connectors() -> void:
 	middle = die.node.transform * a.socket.center
 	_canvas.intersect_ray(_canvas.to_global(middle + die.node.basis.z * 0.3), -die.node.basis.z, 0.6)
 	_check(_canvas.get_hit_id() == id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.TOKEN, "a ray on the tag takes its value")
+	_test_tag_merge(die, a)
 	# An end with more connectors than it holds grows.
 	var many: Array = []
 	for index: int in 6: many.append(["f%d" % index, XREBlueprintGraph.NUMBER, ""])
@@ -225,6 +226,35 @@ func _test_connectors() -> void:
 			and is_equal_approx(XREBlueprintRiser.size_of(make, many, result, s.DIE_AND_SENSOR).x, XREBlueprintRiser.SENSOR), "a sensor with six inputs grows to 62 mm for connectors only")
 	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
 	_check(_pin(_card(id), true, 0).mode != XREBlueprintRiser.Mode.CONNECTOR, "Belts: the pins back on the collars")
+
+
+## The tags of [param card] merge into meshes that turn their boards; held, each by itself, and one whose
+## value ([param valued]) changes then merges again. How they look is test_blueprint_render's (D-186).
+func _test_tag_merge(card: XREBlueprintCanvas.Card, valued: XREBlueprintRiser.Pin) -> void:
+	var tags := 0
+	var hidden := true
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.flag == null: continue
+		tags += 1
+		for part: Node in pin.flag.get_node(^"Board").find_children("*", "GeometryInstance3D", false, false):
+			if (part as GeometryInstance3D).layers != 0: hidden = false
+	var text := card.merge.get_board_text_mesh()
+	var plates := 0
+	for mesh: MeshInstance3D in card.merge.get_meshes():
+		if mesh.visible and (mesh.mesh as ArrayMesh).custom_aabb.has_volume(): plates += 1
+	_check(tags >= 2 and hidden and plates == 1 and text != null and (text.mesh as ArrayMesh).custom_aabb.has_volume(),
+			"%d tags' plates and text are drawn as a mesh of boards each: %d of plates" % [tags, plates])
+	_canvas.call("_loosen", card)
+	_canvas.set("_loose_frame", 1 << 40)
+	var alone := card.merge.get_tag_merges()
+	_check(alone.size() == tags and card.merge.get_board_text_mesh() == null, "a held node's tags merge their text each by itself: %d of %d" % [alone.size(), tags])
+	valued.socket.text.text = "7"
+	var stale := alone.filter(func(tag: XRECardMerge) -> bool: return XRECardMerge.card_state(tag.card_node, true) != tag.state).size()
+	_canvas.call("_merge_card", card)
+	var fresh := alone.all(func(tag: XRECardMerge) -> bool: return XRECardMerge.card_state(tag.card_node, true) == tag.state)
+	_check(stale == 1 and fresh, "a value changed while held merges its tag again: %d stale" % stale)
+	_canvas.call("_settle")
+	_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "the hold over, the card takes its tags back")
 
 
 func _pin(card: XREBlueprintCanvas.Card, input: bool, index: int) -> XREBlueprintRiser.Pin:

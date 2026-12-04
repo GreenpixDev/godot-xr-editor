@@ -4,6 +4,8 @@
 #include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/classes/text_server_manager.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -39,19 +41,32 @@ XRETextMerger::~XRETextMerger() {
 }
 
 void XRETextMerger::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("merge", "target", "labels", "places", "seen", "count"), &XRETextMerger::merge);
+	ClassDB::bind_method(D_METHOD("merge", "target", "labels", "places", "seen", "count", "pivots"), &XRETextMerger::merge, DEFVAL(PackedVector3Array()));
+	ClassDB::bind_method(D_METHOD("set_board_shaders", "shader", "top"), &XRETextMerger::set_board_shaders);
 	ClassDB::bind_method(D_METHOD("get_surface_priority", "surface"), &XRETextMerger::get_surface_priority);
 	ClassDB::bind_method(D_METHOD("clear_cache"), &XRETextMerger::clear_cache);
 }
 
-int XRETextMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_labels, const Array &p_places, const PackedFloat32Array &p_seen, int p_count) {
+void XRETextMerger::set_board_shaders(const Ref<Shader> &p_shader, const Ref<Shader> &p_top) {
+	ERR_FAIL_COND(p_shader.is_null() || p_top.is_null());
+	board_shader = p_shader;
+	board_top_shader = p_top;
+	materials.clear();
+}
+
+int XRETextMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_labels, const Array &p_places, const PackedFloat32Array &p_seen, int p_count, const PackedVector3Array &p_pivots) {
 	ERR_FAIL_COND_V(p_target.is_null(), 0);
 	ERR_FAIL_COND_V(p_count < 0 || p_count > p_labels.size() || p_count > p_places.size() || p_count > p_seen.size(), 0);
+	const bool boards = board_shader.is_valid();
+	ERR_FAIL_COND_V(boards && p_count > p_pivots.size(), 0);
 	surfaces.clear();
 	surface_of.clear();
+	bounds = AABB();
+	bounded = false;
 	for (int i = 0; i < p_count; i++) {
 		const Label3D *label = Object::cast_to<Label3D>(p_labels[i]);
 		if (label == nullptr) { continue; }
+		pivot = boards ? Vector3(p_pivots[i]) : Vector3();
 		lay(label, p_places[i], p_seen[i]);
 	}
 	p_target->clear_surfaces();
@@ -65,10 +80,16 @@ int XRETextMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_labels, 
 		arrays[Mesh::ARRAY_COLOR] = surface.colors;
 		arrays[Mesh::ARRAY_TEX_UV] = surface.uvs;
 		arrays[Mesh::ARRAY_INDEX] = surface.indices;
-		p_target->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		int64_t format = 0;
+		if (boards) {
+			arrays[Mesh::ARRAY_CUSTOM0] = surface.pivots;
+			format = int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << int(Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT);
+		}
+		p_target->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), BitField<Mesh::ArrayFormat>(format));
 		p_target->surface_set_material(p_target->get_surface_count() - 1, material_of(surface));
 		priorities.push_back(surface.key.priority);
 	}
+	p_target->set_custom_aabb(bounds);
 	return p_target->get_surface_count();
 }
 
@@ -228,10 +249,20 @@ void XRETextMerger::glyph(const Dictionary &p_glyph, Vector2 &r_offset, const Co
 			Vector2(uv.position.x / texture_size.x, (uv.position.y + uv.size.y) / texture_size.y),
 		};
 		for (int i = 0; i < 4; i++) {
-			surface.vertices.push_back(p_place.xform(corners[i]));
+			const Vector3 at = p_place.xform(corners[i]);
+			surface.vertices.push_back(pivot + at);
 			surface.normals.push_back(normal);
 			surface.colors.push_back(p_color);
 			surface.uvs.push_back(uvs[i]);
+			if (board_shader.is_valid()) {
+				surface.pivots.push_back(float(pivot.x));
+				surface.pivots.push_back(float(pivot.y));
+				surface.pivots.push_back(float(pivot.z));
+				const real_t reach = at.length();
+				const AABB held(pivot - Vector3(reach, reach, reach), Vector3(reach, reach, reach) * 2);
+				bounds = bounded ? bounds.merge(held) : held;
+				bounded = true;
+			}
 		}
 		const int32_t order[6] = { 0, 1, 2, 0, 2, 3 };
 		for (int i = 0; i < 6; i++) { surface.indices.push_back(base + order[i]); }
@@ -240,9 +271,23 @@ void XRETextMerger::glyph(const Dictionary &p_glyph, Vector2 &r_offset, const Co
 	}
 }
 
-// As Label3D's surface material: BaseMaterial3D::get_material_for_2d unshaded, alpha blended, with Label3D's params.
-Ref<StandardMaterial3D> XRETextMerger::material_of(const Surface &p_surface) {
-	if (const Ref<StandardMaterial3D> *known = materials.getptr(p_surface.key)) { return *known; }
+// As Label3D's surface material: BaseMaterial3D::get_material_for_2d unshaded, alpha blended, with Label3D's params;
+// for boards, their shader doing the same.
+Ref<Material> XRETextMerger::material_of(const Surface &p_surface) {
+	if (const Ref<Material> *known = materials.getptr(p_surface.key)) { return *known; }
+	// The atlas page is the text server's texture, not a resource: given to the server's material by its RID.
+	RenderingServer *rendering = RenderingServer::get_singleton();
+	if (board_shader.is_valid()) {
+		Ref<ShaderMaterial> turned;
+		turned.instantiate();
+		turned->set_shader(p_surface.key.no_depth ? board_top_shader : board_shader);
+		turned->set_render_priority(p_surface.key.priority);
+		turned->set_shader_parameter("pixel_range", double(p_surface.pixel_range));
+		turned->set_shader_parameter("outline_size", p_surface.pixel_range > 0 ? double(p_surface.key.outline) : 0.0);
+		rendering->material_set_param(turned->get_rid(), "atlas", p_surface.texture);
+		materials.insert(p_surface.key, turned);
+		return turned;
+	}
 	Ref<StandardMaterial3D> material;
 	material.instantiate();
 	material->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
@@ -258,8 +303,6 @@ Ref<StandardMaterial3D> XRETextMerger::material_of(const Surface &p_surface) {
 		material->set_msdf_pixel_range(float(p_surface.pixel_range));
 		material->set_msdf_outline_size(float(p_surface.key.outline));
 	}
-	// The atlas page is the text server's texture, not a resource: given to the server's material by its RID.
-	RenderingServer *rendering = RenderingServer::get_singleton();
 	rendering->material_set_param(material->get_rid(), "texture_albedo", p_surface.texture);
 	rendering->material_set_param(material->get_rid(), "albedo_texture_size", Vector2i(p_surface.texture_size));
 	materials.insert(p_surface.key, material);

@@ -5618,9 +5618,11 @@ func _apply_merge_mode(mode: StringName) -> bool:
 ## frame is drawn for every card whose parts changed since ([method _merge_changed], D-170).
 func _merge_card(card: Card) -> void:
 	# A held Riser node and its neighbours: merged once without their pins, which draw themselves till the hold
-	# is over; their moves merge nothing.
+	# is over; their moves merge nothing, only a tag whose text changed merges again.
 	var loose := _loose.has(card.id)
-	if loose and _loose[card.id]: return
+	if loose and _loose[card.id]:
+		if card.merge != null: card.merge.refresh_boards()
+		return
 	if loose: _loose[card.id] = true
 	if not _merging and not _merge_text and not _detail:
 		if card.merge != null:
@@ -5634,6 +5636,11 @@ func _merge_card(card: Card) -> void:
 			for port: MeshInstance3D in card.ports:
 				if port != null: parts.append(port)
 			card.merge.set_parts(parts)
+	# A held node's tags are merged each by itself (D-186): its pins draw alone, but a label can't turn to the
+	# eye. Before the labels are given out, as these give theirs back.
+	var tags: Array[Node3D] = []
+	if loose and card.level == 0: tags = _tag_boards(card)
+	card.merge.set_boards(tags)
 	if _merge_whole:
 		_merge_parts.clear()
 		_flat_parts(card.node, _merge_parts, loose)
@@ -5648,6 +5655,17 @@ func _merge_card(card: Card) -> void:
 		card.merge.state = XRECardMerge.card_state(card.node, _merge_text)
 		if check_merges: card.node.set_meta(&"merge_parts", _part_states(card.node))
 	merges += 1
+
+
+## The boards of the name tags of [param card]'s Riser pins that turn to the eye (D-186).
+static func _tag_boards(card: Card) -> Array[Node3D]:
+	var boards: Array[Node3D] = []
+	if card.riser == null: return boards
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.flag == null: continue
+		var board := pin.flag.get_node_or_null(^"Board") as Node3D
+		if board != null and board.has_meta(XRERiserTags.BOARD): boards.append(board)
+	return boards
 
 
 ## Whether cards are merged again whenever anything under them changes (D-170, D-171): Card merged or the text merged.
@@ -5779,7 +5797,8 @@ func _level_hidden(card: Card) -> Array[GeometryInstance3D]:
 		# Level 1 without the pins' flags and values, level 2 without the name on the faces too.
 		for pin: XREBlueprintRiser.Pin in card.riser.pins:
 			for part: Node3D in [pin.flag, pin.cube]:
-				if part != null: for piece: Node in part.find_children("*", "GeometryInstance3D", true, false): hidden.append(piece as GeometryInstance3D)
+				if part != null: for piece: Node in part.find_children("*", "GeometryInstance3D", true, false):
+					if not piece.has_meta(XRECardMerge.MERGED): hidden.append(piece as GeometryInstance3D)
 		if card.level == 2:
 			for name: Label3D in card.riser.faces: hidden.append(name)
 		return hidden

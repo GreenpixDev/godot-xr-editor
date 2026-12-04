@@ -28,6 +28,10 @@ class EmptyDocument extends XREDocument:
 
 ## Pixels of a 1024 × 768 picture Merged may draw otherwise than Per node: wire tips in ports (D-168).
 const MERGE_PIXELS := 16
+## What a Riser tag turned in the shader may differ by from one turned on the CPU (D-186): a channel by this
+## much, in this many pixels of 1024 × 768.
+const TAG_DELTA := 12.0 / 255.0
+const TAG_PIXELS := 64
 
 var _checks := 0
 var _failures := 0
@@ -185,6 +189,112 @@ func _test_detail_levels() -> void:
 	canvas.queue_free()
 	_camera.transform = camera_before
 	_camera.size = size_before
+
+
+## Riser's name tags (D-186), seen from in front, from the side and with the head rolled: boards turned in the
+## vertex shader, merged with their card (shader) and drawn alone while it is held, look as the same boards
+## turned to the eye on the CPU and merged as flat parts are (build/blueprint_render_tags_*.png).
+func _test_riser_tags() -> void:
+	var camera_before := _camera.transform
+	var projection_before := _camera.projection
+	var fov_before := _camera.fov
+	var size_before := _viewport.size
+	var s := XREFeatureSettings
+	var graph := XREBlueprintGraph.new()
+	graph.nodes = [XREBlueprintGraph.make_node(1, "set_property", Vector2.ZERO)]
+	graph.upgrade()
+	_viewport.size = Vector2i(1024, 768)
+	_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	_camera.fov = 35.0
+	_camera.current = true
+	for view: int in 3:
+		var look: String = ["front", "side", "rolled"][view]
+		var canvas := XREBlueprintCanvas.new()
+		_viewport.add_child(canvas)
+		canvas.set_arrow_modes(s.OFF, s.OFF, false)
+		canvas.set_space(s.RISER)
+		canvas.set_riser_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, s.CONNECTORS)
+		canvas.rebuild(graph)
+		canvas.position = Vector3(-40.0, 0.0, 0.0)
+		var card := (canvas.get("_cards") as Array)[0] as XREBlueprintCanvas.Card
+		var middle := card.node.global_position + Vector3(0, card.riser.top + 0.05, 0)
+		var toward: Vector3 = [Vector3(0.0, 0.25, 1.0), Vector3(1.0, 0.25, 0.15), Vector3(0.45, 0.6, 0.65)][view]
+		var eye := middle + toward.normalized() * 0.55
+		_camera.global_transform = Transform3D(Basis.looking_at(middle - eye, Vector3.UP), eye)
+		if view == 2: _camera.rotate_object_local(Vector3.BACK, 0.5)
+		var boards: Array[Node3D] = []
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.flag != null: boards.append(pin.flag.get_node(^"Board") as Node3D)
+		# What shows through a plate (4%) depends on what is drawn first: opaque, to compare the turning alone.
+		for board: Node3D in boards:
+			for child: Node in board.get_children():
+				var plate := child as MeshInstance3D
+				if plate == null: continue
+				var opaque := plate.material_override.duplicate() as ShaderMaterial
+				var fill: Color = opaque.get_shader_parameter(&"tint")
+				opaque.set_shader_parameter(&"tint", Color(fill, 1.0))
+				plate.material_override = opaque
+		canvas.call("_merge_card", card)
+		var merged := await _capture("tags_%s_shader" % look)
+		var plate_meshes := 0
+		for mesh: MeshInstance3D in card.merge.get_meshes():
+			if mesh.visible and (mesh.mesh as ArrayMesh).custom_aabb.has_volume(): plate_meshes += 1
+		_check(not boards.is_empty() and card.merge.get_board_text_mesh() != null and plate_meshes == 1,
+				"%s: the card's %d tag(s) merge into one mesh of plates and one of text: %d of plates" % [look, boards.size(), plate_meshes])
+		canvas.call("_loosen", card)
+		canvas.set("_loose_frame", 1 << 40)
+		var held := await _capture("tags_%s_held" % look)
+		var alone := card.merge.get_tag_merges()
+		_check(alone.size() == boards.size() and alone.all(func(tag: XRECardMerge) -> bool: return tag.get_board_text_mesh() != null)
+				and card.merge.get_board_text_mesh() == null, "%s: a held node's tags merge their text each by itself" % look)
+		canvas.call("_settle")
+		_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "%s: the hold over, the card takes its tags back" % look)
+		for board: Node3D in boards:
+			board.remove_meta(XRERiserTags.BOARD)
+			for child: Node in board.get_children():
+				var plate := child as MeshInstance3D
+				if plate == null or child.has_meta(XRECardMerge.MERGED): continue
+				var tint: Color = (plate.material_override as ShaderMaterial).get_shader_parameter(&"tint")
+				plate.material_override = XREBlueprintCanvas.shared_material(tint, true)
+			var pivot := board.global_position
+			var toward_eye := (eye - pivot).normalized()
+			var side := Vector3.UP.cross(toward_eye) + _camera.global_basis.x * 0.05
+			var across := (side - toward_eye * side.dot(toward_eye)).normalized()
+			var size := board.global_basis.get_scale().x
+			board.global_transform = Transform3D(Basis(across * size, toward_eye.cross(across) * size, toward_eye * size), pivot)
+		canvas.call("_merge_card", card)
+		var reference := await _capture("tags_%s_cpu" % look)
+		var drawn := 0
+		for y: int in range(0, reference.get_height(), 4):
+			for x: int in range(0, reference.get_width(), 4):
+				if not reference.get_pixel(x, y).is_equal_approx(reference.get_pixel(0, 0)): drawn += 1
+		_check(drawn > 200, "%s: the node and its tags are in view: %d sampled pixel(s)" % [look, drawn])
+		for pair: Array in [["shader", merged], ["held", held]]:
+			var differ := _differing(reference, pair[1] as Image, "tags_%s_%s_diff" % [look, pair[0]])
+			print("test_blueprint_render: tags %s, %s against the CPU: %d pixel(s) differ" % [look, pair[0], differ])
+			_check(differ <= TAG_PIXELS, "%s: the tags turned in the shader (%s) draw as turned on the CPU: %d pixel(s) differ" % [look, pair[0], differ])
+		canvas.queue_free()
+		await process_frame
+	_viewport.size = size_before
+	_camera.projection = projection_before
+	_camera.fov = fov_before
+	_camera.transform = camera_before
+
+
+## How many pixels of [param image] differ from [param reference] by more than [constant TAG_DELTA]; where, in
+## build/blueprint_render_[param name].png.
+func _differing(reference: Image, image: Image, name: String) -> int:
+	var differ := 0
+	var mask := Image.create(reference.get_width(), reference.get_height(), false, Image.FORMAT_RGB8)
+	for y: int in reference.get_height():
+		for x: int in reference.get_width():
+			var a := reference.get_pixel(x, y)
+			var b := image.get_pixel(x, y)
+			if maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b))) > TAG_DELTA:
+				differ += 1
+				mask.set_pixel(x, y, Color.WHITE)
+	mask.save_png("res://build/blueprint_render_" + name + ".png")
+	return differ
 
 
 ## Corner handles of a window over the logic veil (D-040), looked at away from everything else.
@@ -539,6 +649,7 @@ func _run() -> void:
 	fps.queue_free()
 	await _test_graph_drawing()
 	await _test_detail_levels()
+	await _test_riser_tags()
 	await _test_launcher_look()
 	await _test_window_color()
 	await _test_objects_and_wire()

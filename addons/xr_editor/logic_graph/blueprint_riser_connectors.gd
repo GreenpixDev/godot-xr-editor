@@ -170,6 +170,7 @@ static func add_tag(root: Node3D, name: String, value: String, color: Color, ste
 	if stemmed: _solid(tag, XREBlueprintRiser.cylinder(STEM_RADIUS, STEM_RADIUS, 1.0), STEM_COLOR, Vector3.ZERO).name = "Stem"
 	var board := Node3D.new()
 	board.name = "Board"
+	board.set_meta(XRERiserTags.BOARD, true)
 	tag.add_child(board)
 	var named := XREBlueprintCanvas.text_width(name, XREBlueprintRiser.FLAG_SIZE) + NAME_PAD if not name.is_empty() else 0.0
 	var valued := XREBlueprintCanvas.text_width(value, XREBlueprintRiser.FLAG_SIZE) + VALUE_PAD if not value.is_empty() else 0.0
@@ -202,7 +203,7 @@ static func _tag_text(board: Node3D, text: String, x: float, color: Color) -> La
 
 
 static func _plate(board: Node3D, mesh: Mesh, color: Color) -> void:
-	var plate := XRERig.create_vr_mesh(mesh, XREBlueprintCanvas.shared_material(color, true))
+	var plate := XRERig.create_vr_mesh(mesh, XRERiserTags.material(color))
 	board.add_child(plate)
 
 
@@ -325,7 +326,7 @@ static func fitted_tag(parts: XREBlueprintRiser.Parts, pin: XREBlueprintRiser.Pi
 	return Vector3(parts.half.x + BODY_TAG.x, parts.upper * 0.2 + BODY_TAG.y, 0)
 
 
-## A rounded rectangle [param rect] of corner radius [param corner], flat at [param depth], facing +Z.
+## A rounded rectangle [param rect] of corner radius [param corner] on a tag's board, flat at [param depth], facing +Z.
 static func _rounded(rect: Rect2, corner: float, depth: float) -> ArrayMesh:
 	var key := [&"rounded", rect, corner, depth]
 	if _meshes.has(key): return _meshes[key]
@@ -336,7 +337,7 @@ static func _rounded(rect: Rect2, corner: float, depth: float) -> ArrayMesh:
 		var a := edge[index]
 		var b := edge[(index + 1) % edge.size()]
 		vertices.append_array([Vector3(middle.x, middle.y, depth), Vector3(b.x, b.y, depth), Vector3(a.x, a.y, depth)])
-	var mesh := _flat(vertices)
+	var mesh := XRERiserTags.plate(vertices)
 	_meshes[key] = mesh
 	return mesh
 
@@ -352,7 +353,7 @@ static func _frame(rect: Rect2, corner: float, width: float) -> ArrayMesh:
 		var next := (index + 1) % outer.size()
 		for point: Vector2 in [inner[index], outer[next], outer[index], inner[index], inner[next], outer[next]]:
 			vertices.append(Vector3(point.x, point.y, 0.0))
-	var mesh := _flat(vertices)
+	var mesh := XRERiserTags.plate(vertices)
 	_meshes[key] = mesh
 	return mesh
 
@@ -367,16 +368,3 @@ static func _outline(rect: Rect2, corner: float) -> PackedVector2Array:
 		for step: int in 4:
 			points.append(centers[quarter] + Vector2.from_angle((quarter + step / 3.0) * PI * 0.5) * r)
 	return points
-
-
-static func _flat(vertices: PackedVector3Array) -> ArrayMesh:
-	var normals := PackedVector3Array()
-	normals.resize(vertices.size())
-	normals.fill(Vector3.BACK)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh

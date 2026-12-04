@@ -97,9 +97,11 @@ const XREMeshMerger::Source *XREMeshMerger::source_of(const Ref<Mesh> &p_mesh) {
 }
 
 int XREMeshMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_meshes, const Array &p_transforms,
-		const PackedColorArray &p_colors, int p_count, const Ref<Material> &p_material) {
+		const PackedColorArray &p_colors, int p_count, const Ref<Material> &p_material, const PackedVector3Array &p_pivots) {
 	ERR_FAIL_COND_V(p_target.is_null(), 0);
 	ERR_FAIL_COND_V(p_count < 0 || p_count > p_meshes.size() || p_count > p_transforms.size() || p_count > p_colors.size(), 0);
+	const bool boards = !p_pivots.is_empty();
+	ERR_FAIL_COND_V(boards && p_count > p_pivots.size(), 0);
 	int64_t vertex_count = 0;
 	int64_t index_count = 0;
 	for (int i = 0; i < p_count; i++) {
@@ -122,6 +124,12 @@ int XREMeshMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_meshes, 
 	Vector3 *normal = normals.ptrw();
 	Color *color = colors.ptrw();
 	int32_t *index = indices.ptrw();
+	float *pivot_out = nullptr;
+	if (boards) {
+		pivots.resize(vertex_count * 3);
+		pivot_out = pivots.ptrw();
+	}
+	AABB bounds;
 	int32_t base = 0;
 	for (int i = 0; i < p_count; i++) {
 		const Ref<Mesh> mesh = p_meshes[i];
@@ -136,10 +144,23 @@ int XREMeshMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_meshes, 
 		const Vector3 *from = source->vertices.ptr();
 		const Vector3 *from_normal = source->normals.ptr();
 		const bool has_normals = source->normals.size() == source->vertices.size();
+		const Vector3 pivot = boards ? Vector3(p_pivots[i]) : Vector3();
+		real_t reach = 0;
 		for (int64_t v = 0; v < source->vertices.size(); v++) {
-			*vertex++ = place.xform(from[v]);
+			const Vector3 at = place.xform(from[v]);
+			*vertex++ = pivot + at;
 			*normal++ = has_normals ? turn.xform(from_normal[v]).normalized() : Vector3(0, 0, 1);
 			*color++ = tint;
+			if (boards) {
+				*pivot_out++ = float(pivot.x);
+				*pivot_out++ = float(pivot.y);
+				*pivot_out++ = float(pivot.z);
+				reach = MAX(reach, at.length());
+			}
+		}
+		if (boards) {
+			const AABB held(pivot - Vector3(reach, reach, reach), Vector3(reach, reach, reach) * 2);
+			bounds = base == 0 ? held : bounds.merge(held);
 		}
 		const int32_t *from_index = source->indices.ptr();
 		for (int64_t n = 0; n < source->indices.size(); n++) {
@@ -153,7 +174,13 @@ int XREMeshMerger::merge(const Ref<ArrayMesh> &p_target, const Array &p_meshes, 
 	arrays[Mesh::ARRAY_NORMAL] = normals;
 	arrays[Mesh::ARRAY_COLOR] = colors;
 	arrays[Mesh::ARRAY_INDEX] = indices;
-	p_target->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	int64_t format = 0;
+	if (boards) {
+		arrays[Mesh::ARRAY_CUSTOM0] = pivots;
+		format = int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << int(Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT);
+	}
+	p_target->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), BitField<Mesh::ArrayFormat>(format));
+	p_target->set_custom_aabb(bounds);
 	if (p_material.is_valid()) {
 		p_target->surface_set_material(0, p_material);
 	}
@@ -230,7 +257,7 @@ void XREMeshMerger::state_of(Node *p_node, bool p_labels, uint64_t &r_hash) {
 }
 
 void XREMeshMerger::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("merge", "target", "meshes", "transforms", "colors", "count", "material"), &XREMeshMerger::merge);
+	ClassDB::bind_method(D_METHOD("merge", "target", "meshes", "transforms", "colors", "count", "material", "pivots"), &XREMeshMerger::merge, DEFVAL(PackedVector3Array()));
 	ClassDB::bind_method(D_METHOD("clear_cache"), &XREMeshMerger::clear_cache);
 	ClassDB::bind_method(D_METHOD("card_state", "card", "labels"), &XREMeshMerger::card_state);
 }
