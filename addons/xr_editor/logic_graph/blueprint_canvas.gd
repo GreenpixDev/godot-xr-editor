@@ -1337,24 +1337,33 @@ func set_space(space: StringName) -> bool:
 	return true
 
 
-## Riser's variants (docs/graph_3d_riser.md, item 8): Belt ports, Pipe route, Riser layout, Node names and
-## Pure shape, as values of their settings. Take effect on the next [method rebuild]; true if they changed.
-func set_riser_modes(belts: StringName, route: StringName, layout: StringName, names: StringName, pure: StringName) -> bool:
+## Riser's variants (docs/graph_3d_riser.md, items 8 and 11): Belt ports, Pipe route, Riser layout, Node names,
+## Pure shape, Riser ports, Port value and Parts behind, as values of their settings. Take effect on the next
+## [method rebuild]; true if they changed.
+func set_riser_modes(belts: StringName, route: StringName, layout: StringName, names: StringName, pure: StringName,
+		ports: StringName = XREFeatureSettings.BELTS, port_value: StringName = XREFeatureSettings.PARTS_AND_TAGS, behind: StringName = XREFeatureSettings.FLUSH) -> bool:
+	if [belts, route, layout, names, pure, ports, port_value, behind] == get_riser_modes(): return false
 	var options := _riser_options
-	if belts == _belt_mode and route == options.route and layout == _riser_layout and names == options.names and pure == options.pure: return false
 	_pick_version += 1
 	_belt_mode = belts
 	_riser_layout = layout
 	options.route = route
 	options.names = names
 	options.pure = pure
+	options.connectors = ports == XREFeatureSettings.CONNECTORS
+	options.tags_only = port_value == XREFeatureSettings.TAGS_ONLY
+	options.long_necks = behind == XREFeatureSettings.LONG_NECKS
 	_riser_laid.clear()
 	return true
 
 
 ## Riser's variants as [method set_riser_modes] takes them.
 func get_riser_modes() -> Array[StringName]:
-	return [_belt_mode, _riser_options.route, _riser_layout, _riser_options.names, _riser_options.pure]
+	var options := _riser_options
+	return [_belt_mode, options.route, _riser_layout, options.names, options.pure,
+			XREFeatureSettings.CONNECTORS if options.connectors else XREFeatureSettings.BELTS,
+			XREFeatureSettings.TAGS_ONLY if options.tags_only else XREFeatureSettings.PARTS_AND_TAGS,
+			XREFeatureSettings.LONG_NECKS if options.long_necks else XREFeatureSettings.FLUSH]
 
 
 ## The graph space shown.
@@ -1432,7 +1441,7 @@ func _lay_riser(graph: XREBlueprintGraph) -> void:
 	for block: Dictionary in graph.nodes:
 		if is_inline(block): continue
 		var id: int = block["id"]
-		heights[id] = XREBlueprintRiser.height_of(block, graph.ports(block, true), graph.ports(block, false), _riser_options.pure)
+		heights[id] = XREBlueprintRiser.height_of(block, graph.ports(block, true), graph.ports(block, false), _riser_options.pure, _riser_options.connectors)
 		cards[id] = position_from_block(block)
 		var place := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE)
 		if place.get("position") is Vector3: known[id] = place["position"]
@@ -7344,14 +7353,18 @@ func _add_token(card: Card, key: String, value: Variant, port: int, row: int, af
 ## plug's cap is at its origin, in the port, and its body to the left (a
 ## square cap with [param square]). Under a wire it is [param faded]. Its
 ## label is its "text" metadata. The body and the front are one mesh each,
-## shared by tokens of the same size.
-static func make_token(value: Variant, key: String, width: float, plug: bool, square: bool, faded: bool, type: int = -1, shown: String = "", centred: bool = false) -> Node3D:
+## shared by tokens of the same size. [param size] gives its height and depth
+## instead of the kind's.
+static func make_token(value: Variant, key: String, width: float, plug: bool, square: bool, faded: bool, type: int = -1, shown: String = "", centred: bool = false, size: Vector2 = Vector2.ZERO) -> Node3D:
 	var token := Node3D.new()
 	token.name = "Token"
 	var border := type_color(type if type >= 0 else XREBlueprintTokens.color_type(value, key))
 	var alpha := FADED if faded else 1.0
 	var height := 0.026 if plug else XREBlueprintTokens.HEIGHT
 	var depth := PLUG_DEPTH if plug else PUCK_DEPTH
+	if size != Vector2.ZERO:
+		height = size.x
+		depth = size.y
 	var shapes := _token_meshes(width, height, depth, plug, square, centred)
 	var body := XRERig.create_vr_mesh(shapes[0], _token_shaded(Color(border, alpha)))
 	token.add_child(body)

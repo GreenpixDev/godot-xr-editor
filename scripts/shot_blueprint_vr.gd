@@ -713,6 +713,60 @@ func _shot_riser(head: Vector3) -> void:
 	await _frames(6)
 
 
+## XRE_SHOT_ONLY=connectors: Riser ports Connectors (D-186) on the open graph with a block of each form added
+## for the shot, in Parts and tags (Flush and Long necks) and Tags only: from the head and the corner, then
+## each form close, alone, from the front, the side, behind and above. The settings back at the end.
+func _shot_connectors(head: Vector3) -> void:
+	var features := _document.features
+	var keys: Array[StringName] = XREFeatureSettings.get_keys(XREFeatureSettings.Category.EDITOR, &"riser")
+	var before: Array[StringName] = []
+	for key: StringName in keys:
+		before.append(features.get_value(key))
+		features.set_value(key, XREFeatureSettings.get_default(key), false)
+	features.set_value(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.RISER, false)
+	features.set_value(XREFeatureSettings.RISER_PORTS, XREFeatureSettings.CONNECTORS, false)
+	await _frames(10)
+	var graph := _service.blueprint.graph
+	var added: Array[int] = []
+	var place := 0
+	for kind: String in ["operator", "set_property", "branch", "sequence", "for_each", "signal", "get_property", "value"]:
+		_service.blueprint.add_block(kind, Vector2(1400 + 320 * (place % 4), 900 + 260 * (place / 4)))
+		added.append(int(graph.nodes.back()["id"]))
+		place += 1
+	await _frames(10)
+	for variant: Array in [["parts", XREFeatureSettings.PARTS_AND_TAGS, XREFeatureSettings.FLUSH], ["necks", XREFeatureSettings.PARTS_AND_TAGS, XREFeatureSettings.LONG_NECKS],
+			["tags", XREFeatureSettings.TAGS_ONLY, XREFeatureSettings.FLUSH]]:
+		features.set_value(XREFeatureSettings.PORT_VALUE, variant[1] as StringName, false)
+		features.set_value(XREFeatureSettings.PARTS_BEHIND, variant[2] as StringName, false)
+		await _frames(10)
+		var canvas := _service.canvas
+		var cards := canvas.get("_cards") as Array
+		var bounds := AABB((cards[0] as XREBlueprintCanvas.Card).node.global_position, Vector3.ZERO)
+		for card: XREBlueprintCanvas.Card in cards: bounds = bounds.merge(card.node.global_transform * card.bounds)
+		var center := bounds.get_center()
+		var front := head - center
+		front.y = 0.0
+		front = front.normalized() if not front.is_zero_approx() else Vector3.BACK
+		_look(head, center)
+		await _shot("60_connectors_%s_head" % variant[0])
+		_look(center + front.rotated(Vector3.UP, PI * 0.25) * maxf(bounds.size.length() * 0.6, 0.6) + Vector3.UP * 0.2, center)
+		await _shot("60_connectors_%s_corner" % variant[0])
+		for card: XREBlueprintCanvas.Card in cards:
+			if not card.id in added: continue
+			var kind := str(graph.find_node(card.id).get("kind"))
+			for other: XREBlueprintCanvas.Card in cards: other.node.visible = other == card
+			var at := card.node.global_position + Vector3.UP * 0.015
+			var facing := card.node.global_basis.z.normalized()
+			for view: Array in [["front", 0.0, 0.12], ["side", PI * 0.5, 0.12], ["back", PI, 0.12], ["above", 0.45, 0.85]]:
+				var turned := facing.rotated(Vector3.UP, view[1] as float)
+				_look(at + (turned * cos(view[2] as float) + Vector3.UP * sin(view[2] as float)) * 0.3, at)
+				await _frames(4)
+				await _shot("61_connectors_%s_%s_%s" % [variant[0], kind, view[0]])
+		for card: XREBlueprintCanvas.Card in cards: card.node.visible = true
+	for index: int in keys.size(): features.set_value(keys[index], before[index], false)
+	await _frames(10)
+
+
 func _run() -> void:
 	# XRE_SHOT_SCENE names the scene to shoot in, for when the editor reopens another one.
 	var wanted := OS.get_environment("XRE_SHOT_SCENE")
@@ -778,9 +832,10 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
 			"riser": await _shot_riser(head)
+			"connectors": await _shot_connectors(head)
 			"pins": await _shot_pins()
 			"probe": await _shot_probe(head, host)
 			"keyboard": await _shot_keyboard()

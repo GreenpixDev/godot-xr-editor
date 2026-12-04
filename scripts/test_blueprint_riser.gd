@@ -50,6 +50,7 @@ func _run() -> void:
 	_test_levels(doc)
 	_test_copies(doc)
 	_test_back_to_cards(doc)
+	_test_connectors()
 	_canvas.queue_free()
 	print("test_blueprint_riser: %d of %d checks failed" % [_failures, _checks])
 	quit(1 if _failures > 0 else 0)
@@ -132,6 +133,105 @@ func _test_ends() -> void:
 	var still := XRERiserEnds.lay(PackedVector2Array([Vector2(0.3, 0), Vector2(0.3, 0)]), PackedByteArray([0, 0]), PackedByteArray([1, 0]),
 			PackedVector2Array([Vector2(-0.03, -0.03), Vector2.ZERO]), lim, true)
 	_check(still[0].is_equal_approx(Vector2(-0.027, 0.027)) and still[1].is_equal_approx(Vector2(0.027, 0.027)), "Belt ports Fixed: free places in order, nothing pulls or pins: %s" % str(still))
+
+
+## Riser ports Connectors on the door's graph and an operator of its own: each value of Port value and of
+## Parts behind.
+func _test_connectors() -> void:
+	var s := XREFeatureSettings
+	var doc := XREBlueprintDocument.new()
+	_check(doc.open_graph("res://benchmarks/blueprint_door.tres"), "the door's graph opens again")
+	doc.add_block("operator", Vector2(900, 500))
+	var operator: Dictionary = doc.graph.nodes.back()
+	var id := int(operator["id"])
+	_canvas.set_space(s.RISER)
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS)
+	var ends := true
+	var inside := true
+	var apart := true
+	var tagged := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		var parts := card.riser
+		for pin: XREBlueprintRiser.Pin in parts.pins:
+			if pin.mode == XREBlueprintRiser.Mode.FITTING:
+				if pin.flag != null: tagged += 1
+				continue
+			if pin.mode != XREBlueprintRiser.Mode.CONNECTOR: ends = false
+			var port := _canvas.port_position(card.id, pin.index, pin.input)
+			var local := card.node.transform.affine_inverse() * port
+			if pin.input != (local.y > parts.top) or not pin.input != (local.y < parts.bottom): ends = false
+			if not _canvas.port_direction(card.id, pin.input, pin.index).is_equal_approx(card.node.basis * (Vector3.UP if pin.input else Vector3.DOWN)): ends = false
+			if maxf(absf(pin.spot.x), absf(pin.spot.y)) > parts.end_limit + 0.0001: inside = false
+			for other: XREBlueprintRiser.Pin in parts.pins:
+				if other != pin and other.mode == pin.mode and other.input == pin.input and other.spot.distance_to(pin.spot) < XRERiserEnds.MIN_APART - 0.001: apart = false
+	_check(ends, "Connectors: inputs are sockets over the top end, outputs plugs under the bottom one")
+	_check(inside and apart, "every connector stays on its end, none nearer than 23.5 mm")
+	_check(tagged >= 2, "Branch's outlets keep their tee and wear tags: %d" % tagged)
+	var die := _card(id)
+	var a := _pin(die, true, 0)
+	var b := _pin(die, true, 1)
+	_check(a != null and a.cube != null and b != null and b.cube != null and a.flag == null, "Parts and tags: an operator's values are parts in its sockets, no tags")
+	if a == null or a.cube == null or b == null or b.cube == null: return
+	var token := a.socket.visual
+	_check(token.name == &"Token" and token.basis.x.normalized().is_equal_approx(Vector3.UP), "a part is the card's token turned upright")
+	var labels := token.find_children("*", "Label3D", false, false)
+	_check(labels.size() == 2 and token.basis.x.dot(Vector3.UP) > 0.0, "its value on both faces")
+	_check(die.plus_point.y > die.riser.top + a.socket.center.y - die.riser.top + a.cube_width * 0.5, "the plus stands over the parts")
+	var middle := die.node.transform * a.socket.center
+	_canvas.intersect_ray(_canvas.to_global(middle + die.node.basis.z * 0.3), -die.node.basis.z, 0.6)
+	_check(_canvas.get_hit_id() == id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.TOKEN, "a ray on a part takes its value: hit %d kind %d" % [_canvas.get_hit_id(), _canvas.get_hit_socket_kind()])
+	_canvas.preview_token(id, a.socket.key, 4.0)
+	var turned := XREBlueprintTokens.text(4.0, a.socket.key)
+	_check(a.socket.text.text == turned and (a.socket.text.get_meta(&"back") as Label3D).text == turned, "a value turned shows on both faces: %s" % a.socket.text.text)
+	var wired := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		for socket: XREBlueprintCanvas.Socket in card.sockets:
+			if socket.kind != XREBlueprintCanvas.MEMBER: continue
+			var end: Variant = _canvas.adapter_end(card.id)
+			if end is Vector3 and (end as Vector3).y > (card.node.transform * socket.center).y: wired += 1
+	_check(wired >= 2, "a Target's adapter is a part too, its wire leaves its far end: %d" % wired)
+	# Parts behind: a pinned operator with one part behind the other.
+	XREBlueprintGraph.set_space_value(operator, XREBlueprintGraph.RISER_SPACE, "ends", {a.key: Vector2(0, 0.0175), b.key: Vector2(0, -0.0175)})
+	_canvas.rebuild(doc.graph)
+	die = _card(id)
+	a = _pin(die, true, 0)
+	b = _pin(die, true, 1)
+	_check(a.pinned and a.ring.visible and a.spot.is_equal_approx(Vector2(0, 0.0175)), "a pinned connector stands where it was put, with its ring")
+	var front_top := a.socket.visual.position.y + a.cube_width * 0.5
+	var flush := b.socket.visual.position.y - b.cube_width * 0.5
+	_check(flush < front_top, "Flush: the back part starts as low as the front one")
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS, s.PARTS_AND_TAGS, s.LONG_NECKS)
+	die = _card(id)
+	a = _pin(die, true, 0)
+	b = _pin(die, true, 1)
+	front_top = a.socket.visual.position.y + a.cube_width * 0.5
+	var raised := b.socket.visual.position.y - b.cube_width * 0.5
+	_check(is_equal_approx(raised, front_top + XRERiserConnectors.OVER_PART), "Long necks: the back part starts above the front one: %.1f over %.1f mm" % [raised * 1000.0, front_top * 1000.0])
+	# Tags only: the value inside the tag.
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS, s.TAGS_ONLY)
+	die = _card(id)
+	a = _pin(die, true, 0)
+	_check(a.cube == null and a.flag != null and a.socket.visual.name == &"Board" and a.socket.text.name == &"Value",
+			"Tags only: no parts, the value inside the port's tag")
+	middle = die.node.transform * a.socket.center
+	_canvas.intersect_ray(_canvas.to_global(middle + die.node.basis.z * 0.3), -die.node.basis.z, 0.6)
+	_check(_canvas.get_hit_id() == id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.TOKEN, "a ray on the tag takes its value")
+	# An end with more connectors than it holds grows.
+	var many: Array = []
+	for index: int in 6: many.append(["f%d" % index, XREBlueprintGraph.NUMBER, ""])
+	var make := {"kind": "make", "params": {}}
+	var result: Array = [["Result", XREBlueprintGraph.VALUE, ""]]
+	_check(is_equal_approx(XREBlueprintRiser.size_of(make, many, result, s.DIE_AND_SENSOR, true).x, XRERiserEnds.GROWN)
+			and is_equal_approx(XREBlueprintRiser.size_of(make, many, result, s.DIE_AND_SENSOR).x, XREBlueprintRiser.SENSOR), "a sensor with six inputs grows to 62 mm for connectors only")
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+	_check(_pin(_card(id), true, 0).mode != XREBlueprintRiser.Mode.CONNECTOR, "Belts: the pins back on the collars")
+
+
+func _pin(card: XREBlueprintCanvas.Card, input: bool, index: int) -> XREBlueprintRiser.Pin:
+	if card == null or card.riser == null: return null
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.input == input and pin.index == index: return pin
+	return null
 
 
 ## Connectors without pinned places, pulled towards [param wanted].
@@ -376,8 +476,9 @@ func _block(doc: XREBlueprintDocument, kind: String) -> Dictionary:
 	return {}
 
 
-func _modes(belts: StringName, route: StringName, layout: StringName, names: StringName, pure: StringName, doc: XREBlueprintDocument) -> void:
-	_canvas.set_riser_modes(belts, route, layout, names, pure)
+func _modes(belts: StringName, route: StringName, layout: StringName, names: StringName, pure: StringName, doc: XREBlueprintDocument,
+		ports: StringName = XREFeatureSettings.BELTS, port_value: StringName = XREFeatureSettings.PARTS_AND_TAGS, behind: StringName = XREFeatureSettings.FLUSH) -> void:
+	_canvas.set_riser_modes(belts, route, layout, names, pure, ports, port_value, behind)
 	_canvas.rebuild(doc.graph)
 
 
@@ -385,7 +486,7 @@ func _modes(belts: StringName, route: StringName, layout: StringName, names: Str
 ## and the fittings of the catalogue (item 4).
 func _test_variants(doc: XREBlueprintDocument) -> void:
 	var s := XREFeatureSettings
-	_check(_canvas.get_riser_modes() == [s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR], "the canvas starts with the first values")
+	_check(_canvas.get_riser_modes() == [s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, s.BELTS, s.PARTS_AND_TAGS, s.FLUSH], "the canvas starts with the first values")
 	_check(not _canvas.set_riser_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR), "the same values change nothing")
 	_canvas.rebuild(doc.graph)
 	# Fittings: Branch's outputs leave its tee sideways, True left, False right.

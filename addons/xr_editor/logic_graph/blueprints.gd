@@ -79,7 +79,7 @@ const INSPECT_REACH := 0.16
 const INSPECT_FLY := 0.15
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
-		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE]
+		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.RISER_PORTS, XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_BEHIND]
 ## How many blocks the next-block suggestions offer, and a group of the ring (D-093).
 const SUGGESTIONS := 5
 const RING_BLOCKS := 8
@@ -3777,10 +3777,11 @@ func _holds_graph() -> bool:
 	return false
 
 
-## Gives the canvas Riser's variants of [param features] (docs/graph_3d_riser.md, item 8); true if they changed, for a rebuild.
+## Gives the canvas Riser's variants of [param features] (docs/graph_3d_riser.md, items 8 and 11); true if they changed, for a rebuild.
 func _set_riser_modes(features: XREFeatureSettings) -> bool:
 	return canvas.set_riser_modes(features.get_value(XREFeatureSettings.BELT_PORTS), features.get_value(XREFeatureSettings.PIPE_ROUTE),
-			features.get_value(XREFeatureSettings.RISER_LAYOUT), features.get_value(XREFeatureSettings.NODE_NAMES), features.get_value(XREFeatureSettings.PURE_SHAPE))
+			features.get_value(XREFeatureSettings.RISER_LAYOUT), features.get_value(XREFeatureSettings.NODE_NAMES), features.get_value(XREFeatureSettings.PURE_SHAPE),
+			features.get_value(XREFeatureSettings.RISER_PORTS), features.get_value(XREFeatureSettings.PORT_VALUE), features.get_value(XREFeatureSettings.PARTS_BEHIND))
 
 
 ## Gives the canvas Node facing, Node volume, Node back, Pins and Card mirror
