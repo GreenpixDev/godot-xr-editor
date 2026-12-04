@@ -50,6 +50,8 @@ func _run() -> void:
 	_test_gestures(doc)
 	_test_levels(doc)
 	_test_copies(doc)
+	_test_names()
+	_test_stretch(doc)
 	_test_back_to_cards(doc)
 	_test_connectors()
 	_test_boxes_aside()
@@ -900,7 +902,7 @@ func _test_copies(doc: XREBlueprintDocument) -> void:
 	# The name of a node under a ray, near too, over it (the mockup's tip under the ray); gone with the ray.
 	var named := set_card_of(doc)
 	_canvas.hover_actions(named.id, false, false, true)
-	_check(_canvas.tip_text() == named.riser.name and not named.riser.name.is_empty(), "the ray on a node shows its name over it: '%s'" % _canvas.tip_text())
+	_check(_canvas.tip_text() == named.riser.full and named.riser.full.contains(" · "), "the ray on a node shows its name in full: '%s'" % _canvas.tip_text())
 	_canvas.hover_actions(-1, false, false, true)
 	_check(_canvas.tip_text().is_empty(), "and the ray off it takes it away")
 	var blocks: Array[Dictionary] = []
@@ -913,6 +915,137 @@ func _test_copies(doc: XREBlueprintDocument) -> void:
 	_check((second - first).is_equal_approx(_canvas.riser_position(blocks[1]) - _canvas.riser_position(blocks[0])), "the others round it as their blocks stand")
 	var own := XREBlueprintGraph.space_place(blocks[0], XREBlueprintGraph.RISER_SPACE).get("position", Vector3.INF) as Vector3
 	_check(not own.is_equal_approx(point), "the copied blocks keep their own places")
+
+
+## Faces of a node [param band] tall as [XRERiserNames] makes them, showing [param text] under an icon.
+func _faces_of(text: String, icon_only: bool, turns: bool, band: float = 0.047) -> XRERiserNames:
+	var node := Node3D.new()
+	root.add_child(node)
+	var looks := XRERiserNames.new()
+	looks.text = text
+	looks.texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+	looks.icon_over = true
+	looks.icon_only = icon_only
+	looks.turns = turns
+	looks.width = XREBlueprintRiser.WIDTH
+	looks.band = band
+	looks.end_side = XREBlueprintRiser.WIDTH + 2.0 * XREBlueprintRiser.COLLAR_WIDEN
+	looks.top = band * 0.5 + XREBlueprintRiser.COLLAR
+	looks.build(node)
+	return looks
+
+
+## Name overflow and Name facing (D-188, the mockup's v3): a face shows a name whole in one line or its icon
+## alone; a turned node's names turn by quarters, with a margin of 5° past 45°, its ends among its faces.
+func _test_names() -> void:
+	var s := XREFeatureSettings
+	_check(s.get_values(s.NODE_HEIGHT) == [s.STRETCHES, s.FIXED] and s.get_values(s.STRETCH_FROM) == [s.BOTH_WAYS, s.PULLED_END], "Node height: Stretch, the default, or Fixed; Stretch Both ways or Pulled end")
+	_check(s.get_values(s.NAME_OVERFLOW) == [s.ICON_ONLY, s.ELLIPSIS] and s.get_values(s.NAME_FACING) == [s.AFTER_45, s.ON_FACES], "Name overflow and Name facing")
+	_check(s.get_values(s.NAME_TIP) == [s.AUTO, s.AT_RAY, s.OVER_NODE], "Name tip: Auto, At ray or Over node")
+	var short := _faces_of("Set Text", true, true)
+	var front := short.faces[0]
+	_check(front.name.visible and front.name.text == "Set Text" and front.icon.position.y > 0.0 and front.name.position.y < 0.0, "a name that fits stands whole under its icon")
+	var long := _faces_of("Tween Property Light Energy", true, true)
+	front = long.faces[0]
+	_check(not front.name.visible and front.icon.visible and is_zero_approx(front.icon.position.y), "one that doesn't leaves the icon alone")
+	var cut := _faces_of("Tween Property Light Energy", false, false)
+	_check(cut.faces[0].name.visible and cut.faces[0].name.text.ends_with("…") and cut.faces.size() == 4, "Ellipsis, On faces: the name cut, four faces")
+	_check(not cut.lay(Vector3.RIGHT), "On faces: a turned node's names stay with it")
+	# Lying on its side, its axes see the vertical along its x.
+	_check(long.lay(Vector3.RIGHT) and long.faces[1].way < 0 and long.faces[3].way < 0 and not long.faces[1].icon.visible, "lying, the faces that look up and down show nothing")
+	_check(long.faces[0].way == 2 and not long.faces[0].name.visible, "the others turn; at the standard height the long name still doesn't fit")
+	_check(long.resize(0.18, 0.104) and long.faces[0].name.visible and long.faces[0].name.text == "Tween Property Light Energy"
+			and absf(long.faces[0].name.basis.x.normalized().y) > 0.99, "stretched, it runs along the node, whole")
+	var ends := 0
+	for face: XRERiserNames.Face in long.faces:
+		if face.end and face.way >= 0 and face.icon.visible and face.name == null: ends += 1
+	_check(ends == 2, "and the ends that now stand upright show the icon alone")
+	var margin := _faces_of("Set Text", true, true)
+	margin.lay(Vector3(sin(deg_to_rad(47.0)), cos(deg_to_rad(47.0)), 0))
+	_check(margin.faces[0].way == 0, "at 47° a name keeps its way")
+	margin.lay(Vector3(sin(deg_to_rad(53.0)), cos(deg_to_rad(53.0)), 0))
+	_check(margin.faces[0].way == 2, "at 53° it turns")
+	margin.lay(Vector3(sin(deg_to_rad(43.0)), cos(deg_to_rad(43.0)), 0))
+	_check(margin.faces[0].way == 2, "and back only past the margin")
+
+
+## Node height Stretch (D-188): a node with a name made taller by a preview, kept by the move's commit in one
+## step, taken back by its undo, up to the tallest; the nodes below stay. Name tip: the plate beside, at the
+## ray, or the name over the node.
+func _test_stretch(doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+	var card := set_card_of(doc)
+	var id := card.id
+	var height := card.height
+	_check(_canvas.can_stretch(id) and is_equal_approx(_canvas.stretch_limit(id), XREBlueprintRiser.TALLEST - XREBlueprintRiser.HEIGHT), "a Set stretches, up to the tallest")
+	var others := {}
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.id != id: others[other.id] = other.node.position
+	var before := card.node.transform
+	_canvas.preview_stretch(id, 0.06, card.node.global_position)
+	_check(is_equal_approx(card.height, height + 0.06) and is_equal_approx(card.riser.top * 2.0, height + 0.06) and card.mesh.scale.y > 1.5
+			and card.node.transform.is_equal_approx(before), "stretched about its middle, its body with it")
+	_canvas.preview_transform(id, before)
+	_check(is_equal_approx(card.height, height) and is_equal_approx(card.mesh.scale.y, 1.0), "a cancelled hold takes the height back")
+	_canvas.preview_stretch(id, 0.06, card.node.global_position)
+	_check(_canvas.commit_move(doc, id), "the stretch commits")
+	var place := XREBlueprintGraph.space_place(doc.graph.find_node(id), XREBlueprintGraph.RISER_SPACE)
+	_check(is_equal_approx(float(place.get("stretch", 0.0)), 0.06), "its block keeps the stretch: %s" % place.get("stretch"))
+	_check(_canvas.sync_placement(doc.graph) and is_equal_approx(_card(id).height, height + 0.06), "shown without a rebuild")
+	var stayed := true
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.id != id and not other.node.position.is_equal_approx(others[other.id] as Vector3): stayed = false
+	_check(stayed, "the nodes round it stay where they stood")
+	doc.undo()
+	_canvas.sync_placement(doc.graph)
+	_check(is_equal_approx(_card(id).height, height), "undo takes the stretch back as one step")
+	doc.redo()
+	_canvas.rebuild(doc.graph)
+	card = _card(id)
+	_check(is_equal_approx(card.height, height + 0.06), "a node made anew stands as tall")
+	_canvas.set_riser_looks(s.FIXED, s.ICON_ONLY, s.AFTER_45, s.AUTO)
+	_canvas.rebuild(doc.graph)
+	_check(is_equal_approx(_card(id).height, height) and not _canvas.can_stretch(id), "Fixed: the standard height")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
+	_canvas.rebuild(doc.graph)
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	var value := {"kind": "value", "params": {"value": 1.0}}
+	_check(not XREBlueprintRiser.can_stretch(value, [], [], s.DIE_AND_SENSOR), "a value doesn't stretch")
+	# Carried onto its side, a node's names turn; let go, they stay turned.
+	card = _card(id)
+	var start := card.node.transform
+	_canvas.preview_carry(id, Basis(Vector3.BACK, PI * 0.5), card.node.global_position, Vector3.ZERO)
+	var ways := card.riser.looks.get_ways()
+	_check(ways.count(-1) == 2 and ways.has(2) or ways.count(-1) == 2 and ways.has(3), "carried onto its side, its faces turn: %s" % str(ways))
+	_canvas.preview_transform(id, start)
+	_check(card.riser.looks.get_ways().count(0) == 4, "back, they stand again")
+	# The tip's plate.
+	card = _card(id)
+	var head := _canvas.to_global(card.node.position + Vector3(0, 0.05, 0.7))
+	_canvas.face_user(head)
+	_canvas.hover_actions(id, false, false, true)
+	var plate := _canvas.tip_plate()
+	_check(plate != null and _canvas.tip_text() == card.riser.full and card.riser.full.begins_with("Set Variable · "), "the plate says the name in full: '%s'" % _canvas.tip_text())
+	_check(plate != null and _canvas.tip_side() >= 0 and plate.global_position.distance_to(head) < card.node.global_position.distance_to(head), "Auto: beside the node or over it, towards the head")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AT_RAY)
+	_canvas.rebuild(doc.graph)
+	card = _card(id)
+	var point := card.node.global_position + Vector3(0.01, 0.0, 0.05)
+	_canvas.point_tip(point, true)
+	_canvas.hover_actions(id, false, false, true)
+	plate = _canvas.tip_plate()
+	_check(plate != null and plate.global_position.distance_to(point) < 0.07 + plate.size.x, "At ray: by the ray's point")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.OVER_NODE)
+	_canvas.rebuild(doc.graph)
+	card = _card(id)
+	_canvas.hover_actions(id, false, false, true)
+	_check(_canvas.tip_plate() == null and _canvas.tip_text() == card.riser.name, "Over node: the name over it, as before")
+	_canvas.hover_actions(-1, false, false, true)
+	_check(_canvas.tip_text().is_empty(), "and the ray off it takes it away")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
+	_canvas.rebuild(doc.graph)
 
 
 ## Back to Cards: the cards where they were.

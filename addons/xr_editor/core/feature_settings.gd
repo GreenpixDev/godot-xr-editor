@@ -145,6 +145,31 @@ const ICON_AND_NAME := &"icon_and_name"
 const ICON := &"icon"
 const NAME := &"name"
 const NAME_ON_AIM := &"name_on_aim"
+## Riser: whether a node with a name can be made taller — [constant STRETCHES]: grip it, grip with the other
+## hand and move the hands apart along it; [constant FIXED]: every node keeps its height.
+const NODE_HEIGHT := &"node_height"
+const STRETCHES := &"stretches"
+## With [constant STRETCHES]: [constant BOTH_WAYS], the node grows both ways from its middle;
+## [constant PULLED_END], the end by the holding hand stands, the other goes with the joining hand.
+const STRETCH_FROM := &"stretch_from"
+const BOTH_WAYS := &"both_ways"
+const PULLED_END := &"pulled_end"
+## Riser: a face's name that doesn't fit in one line — [constant ICON_ONLY], the face shows the icon alone;
+## [constant ELLIPSIS], the name cut with an ellipsis.
+const NAME_OVERFLOW := &"name_overflow"
+const ICON_ONLY := &"icon_only"
+const ELLIPSIS := &"ellipsis"
+## Riser: how the names lie on a turned node's faces — [constant AFTER_45]: along the face's edges, turned by
+## quarters to the one nearest upright; [constant ON_FACES]: turned with the node.
+const NAME_FACING := &"name_facing"
+const AFTER_45 := &"after_45"
+const ON_FACES := &"on_faces"
+## Riser: the tip of the node under a ray — a plate with the full name that takes a free side of the node
+## ([constant AUTO]) or stands at the ray's point ([constant AT_RAY]); or the name over the node
+## ([constant OVER_NODE]).
+const NAME_TIP := &"name_tip"
+const AT_RAY := &"at_ray"
+const OVER_NODE := &"over_node"
 ## Riser: a pure node's shape — a die or a sensor with pins on collars; a square with legs, inputs up, the output down.
 const PURE_SHAPE := &"pure_shape"
 const DIE_AND_SENSOR := &"die_and_sensor"
@@ -587,6 +612,51 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [ICON_AND_NAME, ICON, NAME, NAME_ON_AIM],
 		"labels": ["Icon and name", "Icon", "Name", "Name on aim"],
 		"hint": "With Riser: what a node's four faces show. Name on aim: the icon, and the name while your ray is on the node. The full name is under the ray anyway.",
+	},
+	NAME_OVERFLOW: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Name overflow",
+		"values": [ICON_ONLY, ELLIPSIS],
+		"labels": ["Icon only", "Ellipsis"],
+		"hint": "With Riser. Icon only: a face shows the name whole, in one line, or just the icon; the ray's tip has the name. Ellipsis: the name cut to the face.",
+	},
+	NAME_FACING: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Name facing",
+		"values": [AFTER_45, ON_FACES],
+		"labels": ["After 45°", "On faces"],
+		"hint": "With Riser. After 45°: a turned node's names turn by quarters along the faces' edges to stay readable, on its ends too. On faces: they turn with the node.",
+	},
+	NAME_TIP: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Name tip",
+		"values": [AUTO, AT_RAY, OVER_NODE],
+		"labels": ["Auto", "At ray", "Over node"],
+		"hint": "With Riser: the full name of the node under your ray. Auto: a plate beside the node or over it, where it covers no other node. At ray: the plate at the ray's point. Over node: the name over the node, as before.",
+	},
+	NODE_HEIGHT: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node height",
+		"values": [STRETCHES, FIXED],
+		"labels": ["Stretch", "Fixed"],
+		"hint": "With Riser. Stretch: hold a node with a name by one grip, grip with the other hand and move your hands apart along the node (Node grab As object). Fixed: every node keeps its height.",
+	},
+	STRETCH_FROM: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER], NODE_HEIGHT: [STRETCHES], NODE_GRAB: [AS_OBJECT]},
+		"title": "Stretch",
+		"values": [BOTH_WAYS, PULLED_END],
+		"labels": ["Both ways", "Pulled end"],
+		"hint": "With Node height Stretch. Both ways: the node's middle stands, both ends move. Pulled end: the end by the holding hand stands, the other goes with the second hand.",
 	},
 	PURE_SHAPE: {
 		"category": Category.EDITOR,

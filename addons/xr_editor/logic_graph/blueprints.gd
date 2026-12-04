@@ -82,7 +82,14 @@ const INSPECT_REACH := 0.16
 const INSPECT_FLY := 0.15
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
-		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.RISER_PORTS, XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_BEHIND]
+		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.RISER_PORTS, XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_BEHIND,
+		XREFeatureSettings.NODE_HEIGHT, XREFeatureSettings.NAME_OVERFLOW, XREFeatureSettings.NAME_FACING, XREFeatureSettings.NAME_TIP]
+## Node height Stretch (D-188): a node pulled less than this past its standard height keeps the standard one;
+## its height goes by this step.
+const STRETCH_SNAP := 0.006
+const STRETCH_STEP := 0.002
+## Hands nearer than this along a node's axis take the side of it the joining hand is on.
+const STRETCH_APART := 0.02
 ## How many blocks the next-block suggestions offer, and a group of the ring (D-093).
 const SUGGESTIONS := 5
 const RING_BLOCKS := 8
@@ -183,6 +190,16 @@ class Pointer:
 	var turn_from := Vector3.ZERO
 	var turn_start := Basis.IDENTITY
 	var turn := Basis.IDENTITY
+	## Node height Stretch (D-188): on the second hand, the hand whose node this one's grip stretches; the
+	## node's axis from that hand's side to this one's, how far apart the hands were along it then, and the
+	## node's stretch, middle and turn in the holding hand then. On the holding hand, whether it is stretched.
+	var stretching: Pointer
+	var stretch_axis := Vector3.UP
+	var stretch_span := 0.0
+	var stretch_start := 0.0
+	var stretch_middle := Vector3.ZERO
+	var stretch_turn := Basis.IDENTITY
+	var stretched := false
 	## Node inspect: this hand's grip turns the node by the other hand as a ball, from [member turn_from]
 	## and [member turn_start].
 	var inspect_turning := false
@@ -652,6 +669,7 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	_set_collection_modes(document.features)
 	canvas.set_composite(document.features.get_value(XREFeatureSettings.COMPOSITE_VALUES))
 	canvas.set_class_icons(document.get_class_icon)
+	canvas.set_object_names(_object_name)
 	canvas.set_plus_shown(document.features.get_value(XREFeatureSettings.CARD_PLUS) == XREFeatureSettings.SHOWN)
 	canvas.set_bends_shown(document.features.get_value(XREFeatureSettings.WIRE_BENDS) == XREFeatureSettings.ON)
 	canvas.set_copy_shown(document.features.get_value(XREFeatureSettings.BLOCK_COPY) == XREFeatureSettings.ON)
@@ -2894,6 +2912,9 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		pointer.pin_block = -1
 		hand.unclaim(self)
 		return true
+	if pointer.stretching != null:
+		_update_stretch(pointer)
+		return true
 	if pointer.turning != null:
 		var holder := pointer.turning
 		if not hand.grip_held or holder.block < 0 or holder.held == null or not hand.get_has_tracking_data():
@@ -2933,7 +2954,11 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		hand.claim(self)
 		return true
 	for other: Pointer in _pointers:
-		if _grabs_as_object() or other == pointer or other.held != canvas or other.block < 0: continue
+		if other == pointer or other.held != canvas or other.block < 0: continue
+		# Node grab As object: the second grip, wherever it is, stretches the held node (Node height, D-188).
+		if _grabs_as_object():
+			if _begin_stretch(pointer, other): return true
+			continue
 		pointer.turning = other
 		pointer.turn_from = hand.global_position - canvas.to_global(canvas.get_block_position(other.block))
 		pointer.turn_start = other.turn
@@ -2953,6 +2978,72 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		hand.claim(self)
 		return true
 	return false
+
+
+## Node height Stretch (D-188): [param pointer]'s grip joins [param holder]'s, which carries a node with a
+## name, to stretch it; false if the node doesn't stretch, goes with others, or is stretched already.
+func _begin_stretch(pointer: Pointer, holder: Pointer) -> bool:
+	if _document.features.get_value(XREFeatureSettings.NODE_HEIGHT) != XREFeatureSettings.STRETCHES: return false
+	if holder.stretched or not holder.group.is_empty() or not canvas.can_stretch(holder.block) or not pointer.hand.get_has_tracking_data(): return false
+	var node := canvas.get_node_pose(holder.block)
+	var axis := node.basis.y.normalized()
+	var apart := pointer.hand.global_position - holder.hand.global_position
+	var along := apart.dot(axis)
+	if absf(along) < STRETCH_APART: along = (pointer.hand.global_position - node.origin).dot(axis)
+	pointer.stretching = holder
+	pointer.stretch_axis = axis if along >= 0.0 else -axis
+	pointer.stretch_span = apart.dot(pointer.stretch_axis)
+	pointer.stretch_start = canvas.get_stretch(holder.block)
+	pointer.stretch_middle = node.origin
+	pointer.stretch_turn = holder.hand.global_basis.orthonormalized() * holder.grab_basis.inverse()
+	holder.stretched = true
+	pointer.hand.claim(self)
+	return true
+
+
+## The node stands as much taller as the hands moved apart along it since the second grip, its middle still
+## (Stretch Both ways) or the end by the holding hand (Pulled end). That grip let go, the first hand carries
+## the node on.
+func _update_stretch(pointer: Pointer) -> void:
+	var hand := pointer.hand
+	var holder := pointer.stretching
+	var holds := holder.stretched and holder.held == canvas and holder.block >= 0
+	if not holds or not hand.grip_held or not hand.get_has_tracking_data():
+		pointer.stretching = null
+		hand.unclaim(self)
+		if holds: _retake(holder, pointer.stretch_turn)
+		return
+	var span := (hand.global_position - holder.hand.global_position).dot(pointer.stretch_axis)
+	var stretch := snappedf(pointer.stretch_start + span - pointer.stretch_span, STRETCH_STEP)
+	if stretch < STRETCH_SNAP: stretch = 0.0
+	stretch = minf(stretch, canvas.stretch_limit(holder.block))
+	var middle := pointer.stretch_middle
+	if _document.features.get_value(XREFeatureSettings.STRETCH_FROM) == XREFeatureSettings.PULLED_END:
+		middle += pointer.stretch_axis * (stretch - pointer.stretch_start) * 0.5
+	canvas.preview_stretch(holder.block, stretch, middle)
+	hand.hide_ray()
+
+
+## The stretch over, [param holder] carries its node on from where it stands, turned in its hand by
+## [param turn] as it was when the second hand joined: nothing jumps.
+func _retake(holder: Pointer, turn: Basis) -> void:
+	holder.stretched = false
+	canvas.end_stretch()
+	var hand := holder.hand
+	if not hand.get_has_tracking_data(): return
+	holder.grab_basis = turn.inverse() * hand.global_basis.orthonormalized()
+	holder.body_offset = _body_offset(_rig.hand_pose(hand, holder.depth_uses_grip).origin)
+	holder.along = (_rig.global_basis.inverse() * -hand.global_basis.z).normalized()
+	var contact := _rig.hand_pose(hand, holder.depth_uses_grip).origin if holder.touched else hand.global_position - hand.global_basis.z.normalized() * holder.distance
+	holder.grab_point = canvas.get_node_pose(holder.block).affine_inverse() * contact
+
+
+## Whether a second hand stretches the node one hand carries, for the tests: how much taller than standard
+## it stands, -1 when none is stretched.
+func stretching() -> float:
+	for pointer: Pointer in _pointers:
+		if pointer.stretching != null and pointer.stretching.held == canvas: return canvas.get_stretch(pointer.stretching.block)
+	return -1.0
 
 
 ## Whether the grip on a Riser node carries it as a scene object (Node grab As object).
@@ -3108,6 +3199,8 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 		if not hand.get_has_tracking_data(): _finish_hold(pointer, false)
 		elif on_rod and pointer.depth_uses_grip and not _rig.has_grip_pose(hand): _finish_hold(pointer, false)
 		elif not (hand.trigger_held if pointer.by_trigger else hand.grip_held): _finish_hold(pointer, true)
+		# The other hand stretches the node (D-188): it stands as that hand puts it.
+		elif pointer.stretched: hand.show_ray(pointer.distance, true)
 		else:
 			if on_rod:
 				if not pointer.touched: _reel(pointer)
@@ -3533,6 +3626,7 @@ func _finish_hold(pointer: Pointer, commit: bool) -> void:
 				_place_window.bind(pointer.held, pointer.held.global_transform))
 	pointer.held = null
 	pointer.block = -1
+	pointer.stretched = false
 	pointer.group.clear()
 	pointer.group_starts.clear()
 	pointer.box = ""
@@ -3810,11 +3904,22 @@ func _holds_graph() -> bool:
 	return false
 
 
+## The name of the scene object at [param path] from the graph's node, empty if the scene has none: for the
+## full names of Riser nodes (D-188).
+func _object_name(path: String) -> String:
+	var host := blueprint.get_host() if blueprint != null else null
+	var node := host.get_node_or_null(NodePath(path)) if host != null else null
+	return str(node.name) if node != null else ""
+
+
 ## Gives the canvas Riser's variants of [param features] (docs/graph_3d_riser.md, items 8 and 11); true if they changed, for a rebuild.
 func _set_riser_modes(features: XREFeatureSettings) -> bool:
-	return canvas.set_riser_modes(features.get_value(XREFeatureSettings.BELT_PORTS), features.get_value(XREFeatureSettings.PIPE_ROUTE),
+	var made := canvas.set_riser_modes(features.get_value(XREFeatureSettings.BELT_PORTS), features.get_value(XREFeatureSettings.PIPE_ROUTE),
 			features.get_value(XREFeatureSettings.RISER_LAYOUT), features.get_value(XREFeatureSettings.NODE_NAMES), features.get_value(XREFeatureSettings.PURE_SHAPE),
 			features.get_value(XREFeatureSettings.RISER_PORTS), features.get_value(XREFeatureSettings.PORT_VALUE), features.get_value(XREFeatureSettings.PARTS_BEHIND))
+	var looks := canvas.set_riser_looks(features.get_value(XREFeatureSettings.NODE_HEIGHT), features.get_value(XREFeatureSettings.NAME_OVERFLOW),
+			features.get_value(XREFeatureSettings.NAME_FACING), features.get_value(XREFeatureSettings.NAME_TIP))
+	return made or looks
 
 
 ## Gives the canvas Node facing, Node volume, Node back, Pins and Card mirror
@@ -4759,6 +4864,7 @@ func _point_at_card(pointer: Pointer, origin: Vector3, direction: Vector3, hit: 
 	# Riser: a wire drawn to a node turns its free pins on the far side to the hand (item 6).
 	if _pending_id >= 0 and hand == _pending_hand: canvas.reach_pins(id, canvas.to_local(origin + direction * hit), not _pending_input)
 	if pointer.brushing: _brush_block(pointer, id)
+	canvas.point_tip(origin + direction * hit, right)
 	canvas.hover_actions(id, canvas.get_hit_plus(), canvas.get_hit_delete(), right, canvas.get_hit_port(), canvas.get_hit_input(), canvas.get_hit_edge() if _pending_id < 0 else -1, false, canvas.get_hit_copy(), canvas.get_hit_swap(),
 			canvas.get_hit_pin_plus(), canvas.get_hit_pin_mark(), canvas.get_hit_pin_row(), canvas.get_hit_open(), canvas.get_hit_pure())
 	canvas.hover_socket(id, socket, right)

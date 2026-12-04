@@ -334,7 +334,7 @@ static func fitted_tag(parts: XREBlueprintRiser.Parts, pin: XREBlueprintRiser.Pi
 static func _rounded(rect: Rect2, corner: float, depth: float) -> ArrayMesh:
 	var key := [&"rounded", rect, corner, depth]
 	if _meshes.has(key): return _meshes[key]
-	var edge := _outline(rect, corner)
+	var edge := outline(rect, corner)
 	var vertices := PackedVector3Array()
 	var middle := rect.get_center()
 	for index: int in edge.size():
@@ -350,8 +350,8 @@ static func _rounded(rect: Rect2, corner: float, depth: float) -> ArrayMesh:
 static func _frame(rect: Rect2, corner: float, width: float) -> ArrayMesh:
 	var key := [&"frame", rect, corner, width]
 	if _meshes.has(key): return _meshes[key]
-	var outer := _outline(rect, corner)
-	var inner := _outline(rect.grow(-width), corner - width)
+	var outer := outline(rect, corner)
+	var inner := outline(rect.grow(-width), corner - width)
 	var vertices := PackedVector3Array()
 	for index: int in outer.size():
 		var next := (index + 1) % outer.size()
@@ -363,7 +363,7 @@ static func _frame(rect: Rect2, corner: float, width: float) -> ArrayMesh:
 
 
 ## The points round a rounded rectangle, anticlockwise.
-static func _outline(rect: Rect2, corner: float) -> PackedVector2Array:
+static func outline(rect: Rect2, corner: float) -> PackedVector2Array:
 	var points := PackedVector2Array()
 	var r := minf(corner, minf(rect.size.x, rect.size.y) * 0.5)
 	var centers: Array[Vector2] = [Vector2(rect.end.x - r, rect.end.y - r), Vector2(rect.position.x + r, rect.end.y - r),

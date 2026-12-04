@@ -17,6 +17,9 @@ extends RefCounted
 ## The prism of a node with execution: width and depth, height with its collars.
 const WIDTH := 0.09
 const HEIGHT := 0.075
+## The tallest a node with a name is stretched to, with its collars (Node height Stretch, D-188): enough
+## for the longest name of the project's graphs in one line on a node lying on its side.
+const TALLEST := 0.218
 ## A pure node's sensor and an operator's die; a square with legs; a Value's block.
 const SENSOR := 0.06
 const SENSOR_BAND := 0.036
@@ -111,8 +114,14 @@ class Options:
 	var tags_only := false
 	var long_necks := false
 	var class_icon := Callable()
+	## Takes a block's target path and gives the scene object's name, or nothing, for the full name (D-188).
+	var object_name := Callable()
 	## Variables = Boxes: a Set and a shown Get have their Variable's pin, which its wire to the box leaves.
 	var variables := false
+	## Node height Stretch; Name overflow and Name facing (D-188).
+	var stretches := true
+	var overflow := XREFeatureSettings.ICON_ONLY
+	var facing := XREFeatureSettings.AFTER_45
 
 
 ## A port's pin: its node about the node's axis and what is on it.
@@ -177,14 +186,30 @@ class Parts:
 	var connectors := false
 	var end_limit := 0.0
 	var long_necks := false
-	## The node's full name, for the tip under the ray.
+	## The node's name, for the tip over it, and in full — "operation · object.member" — for the tip's plate.
 	var name := ""
-	## Node names Name on aim: the names shown while the ray is on the node, and the icon hidden then.
-	var names: Array[Label3D] = []
+	var full := ""
 	## Every name on its faces, shown or not.
 	var faces: Array[Label3D] = []
+	## An icon of it: the one over its top, else its first face's.
 	var icon: MeshInstance3D
-	var aimed := false
+	## What its faces show, fitted and turned; null for a square with legs.
+	var looks: XRERiserNames
+	## Node height Stretch: how much taller than standard it stands, its standard height, and 0 for a node
+	## that doesn't stretch.
+	var stretch := 0.0
+	var standard := 0.0
+	var stretches := false
+	## The stretch its block keeps. What a stretch moves, from the node as built: the band, the upper belt's
+	## and the top's heights; the parts that move with an end (1 the top's, -1 the bottom's), with the belts
+	## (0) or in proportion to the top (2, a loop's sign), and their heights.
+	var kept_stretch := 0.0
+	var built_band := 0.0
+	var built_upper := 0.0
+	var built_top := 0.0
+	var moved: Array[Node3D] = []
+	var moved_with := PackedInt32Array()
+	var moved_from := PackedFloat32Array()
 
 
 static var _meshes: Dictionary = {}
@@ -202,10 +227,13 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 	var collared: bool = not parts.legs and not value
 	parts.connectors = options.connectors
 	parts.long_necks = options.long_necks
-	var size := size_of(block, inputs, outputs, options.pure, options.connectors)
+	parts.stretches = options.stretches and can_stretch(block, inputs, outputs, options.pure)
+	parts.standard = size_of(block, inputs, outputs, options.pure, options.connectors).y
+	var size := size_of(block, inputs, outputs, options.pure, options.connectors, stretch_of(block) if parts.stretches else 0.0)
 	var width := size.x
 	parts.end_limit = XRERiserEnds.limit(width)
 	var height := size.y
+	parts.stretch = height - parts.standard
 	var band := height - 2.0 * COLLAR if collared else height
 	parts.half = Vector2.ONE * (width * 0.5 + (COLLAR_WIDEN if collared else 0.0))
 	parts.top = height * 0.5
@@ -239,10 +267,11 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 			_part(card.node, XREBlueprintCanvas.shared_box(Vector3(parts.half.x * 2.0 - 0.002, 0.0006, parts.half.y * 2.0 - 0.002)), COLLAR_TOP, Vector3(0, sign * (parts.top + 0.0003), 0))
 	if value:
 		var text := XREBlueprintTokens.text((block.get("params", {}) as Dictionary).get("value"), "value")
-		_add_value_faces(card.node, text, tint, width, band)
+		_add_value_faces(card.node, parts, text, tint, width, band, options)
 	else:
 		_add_faces(card, parts, block, width, band, tint, options, options.connectors and (not inputs.is_empty() or _has_variable(block, options)))
 	_add_fitting(card.node, parts, block, options.connectors and not inputs.is_empty())
+	if parts.stretches: _keep_moved(card, parts, band)
 	# The plus and the trash over the node (as over a card), the plus left; shown under the ray. Connectors'
 	# tags over the top end raise them ([method XRERiserConnectors.lay]).
 	card.plus_point = Vector3(-0.022, parts.top + 0.03, 0)
@@ -250,14 +279,85 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 	_add_pins(card, parts, graph, block, inputs, outputs, options)
 	# The faces' name in full, which a face may have cut.
 	parts.name = title_of(block, options.heading)
+	parts.full = full_name(graph, block, inputs, options.object_name)
 	card.face = 0.0
 	return parts
 
 
+## Whether [param block]'s node can be made taller (Node height Stretch): one with a name on its faces — a
+## node with execution or a sensor; not a die, a square with legs or a value.
+static func can_stretch(block: Dictionary, inputs: Array, outputs: Array, pure: StringName) -> bool:
+	if block.get("kind") == "value": return false
+	if XREBlueprintIcons.group_of(block, inputs, outputs) != XREBlueprintIcons.Group.PURE: return true
+	return pure != XREFeatureSettings.SQUARE_WITH_LEGS and not XREBlueprintGraph.is_operator(block)
+
+
+## How much taller than standard [param block] keeps its Riser node.
+static func stretch_of(block: Dictionary) -> float:
+	return float(XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("stretch", 0.0))
+
+
+## Moves [param card]'s built node to stand [param stretch] taller than standard, without making it again:
+## its body and edges scaled, its collars, slabs and fittings with their ends, its faces fitted again. The
+## pins are laid after ([method pose]).
+static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: float) -> void:
+	var height := parts.standard + stretch
+	var band := height - 2.0 * COLLAR
+	var by := (band - parts.built_band) * 0.5
+	parts.stretch = stretch
+	parts.top = height * 0.5
+	parts.bottom = -height * 0.5
+	parts.upper = band * 0.5 + COLLAR * 0.5
+	parts.lower = -parts.upper
+	card.height = height
+	card.bounds = AABB(Vector3(-parts.half.x, parts.bottom, -parts.half.y), Vector3(parts.half.x * 2.0, height, parts.half.y * 2.0))
+	card.reach_known = false
+	card.mesh.scale.y = band / parts.built_band
+	card.frame.scale.y = band / parts.built_band
+	for index: int in parts.moved.size():
+		var with := parts.moved_with[index]
+		var from := parts.moved_from[index]
+		parts.moved[index].position.y = from * parts.upper / parts.built_upper if with == 0 else from * parts.top / parts.built_top if with == 2 else from + with * by
+	card.plus_point.y = parts.top + 0.03
+	card.trash_point.y = card.plus_point.y
+	if card.trash != null: card.trash.position = card.trash_point
+	for face: Node3D in card.plus_faces: face.position.y = card.plus_point.y
+	if parts.looks != null: parts.looks.resize(band, parts.top)
+
+
+## Keeps what of [param card]'s node a stretch moves: all but its body, edges and faces.
+static func _keep_moved(card: XREBlueprintCanvas.Card, parts: Parts, band: float) -> void:
+	parts.built_band = band
+	parts.built_upper = parts.upper
+	parts.built_top = parts.top
+	parts.kept_stretch = parts.stretch
+	var faces: Array[Node] = []
+	if parts.looks != null:
+		for face: XRERiserNames.Face in parts.looks.faces:
+			if face.name != null: faces.append(face.name)
+			if face.icon != null: faces.append(face.icon)
+	for child: Node in card.node.get_children():
+		var part := child as Node3D
+		if part == null or part == card.mesh or part == card.frame or faces.has(part): continue
+		# The icons on a top are one mesh about the node's middle.
+		var with := 1 if part == parts.icon else 0
+		if part.name == &"Return": with = 2
+		elif with == 0 and absf(part.position.y) >= band * 0.5 - 0.001: with = int(signf(part.position.y))
+		parts.moved.append(part)
+		parts.moved_with.append(with)
+		parts.moved_from.append(part.position.y)
+
+
 ## The width and the height with its collars of [param block]'s node, from its ports, with Pure shape [param
 ## pure]. With [param connectors] a die, a sensor or a square whose end has more than it holds grows to
-## [constant XRERiserEnds.GROWN].
-static func size_of(block: Dictionary, inputs: Array, outputs: Array, pure: StringName, connectors: bool = false) -> Vector2:
+## [constant XRERiserEnds.GROWN]. A node that can stretch stands [param stretch] taller, up to [constant TALLEST].
+static func size_of(block: Dictionary, inputs: Array, outputs: Array, pure: StringName, connectors: bool = false, stretch: float = 0.0) -> Vector2:
+	var size := _standard_size(block, inputs, outputs, pure, connectors)
+	if stretch > 0.0 and can_stretch(block, inputs, outputs, pure): size.y = minf(size.y + stretch, TALLEST)
+	return size
+
+
+static func _standard_size(block: Dictionary, inputs: Array, outputs: Array, pure: StringName, connectors: bool) -> Vector2:
 	if block.get("kind") == "value": return VALUE_NODE
 	if XREBlueprintIcons.group_of(block, inputs, outputs) != XREBlueprintIcons.Group.PURE: return Vector2(WIDTH, HEIGHT)
 	var square := pure == XREFeatureSettings.SQUARE_WITH_LEGS
@@ -292,7 +392,7 @@ static func most_on_end(block: Dictionary, inputs: Array, outputs: Array) -> int
 	return maxi(top, bottom)
 
 
-## The name and the icon on each of the four faces as Node names says; a sensor's icon on its top, its
+## The name and the icon on the faces as Node names says ([XRERiserNames]); a sensor's icon on its top, its
 ## name in its result's colour; a die's sign alone; a square with legs a sign or an icon over its name.
 ## [param crowned]: connectors stand on its top, so a sensor shows its icon on its faces as the others.
 static func _add_faces(card: XREBlueprintCanvas.Card, parts: Parts, block: Dictionary, width: float, band: float, tint: Color, options: Options, crowned: bool) -> void:
@@ -300,48 +400,70 @@ static func _add_faces(card: XREBlueprintCanvas.Card, parts: Parts, block: Dicti
 	var icon: Variant = XREBlueprintIcons.icon_of(block, options.class_icon)
 	var texture: Texture2D = icon if icon is Texture2D else XREBlueprintIcons.texture(icon as StringName, XREBlueprintCanvas.ICON_PIXELS, false) if icon is StringName else null
 	var icon_tint := tint if parts.pure and icon is StringName and not (icon as StringName) in XREBlueprintIcons.COLORED else Color.WHITE
-	var mode := options.names
-	if parts.operator:
-		text = XREBlueprintGraph.symbol(block)
-		var sign_size := 30 if text.length() == 1 else 20
-		_face_names(card, parts, text, sign_size, width, 0.0, tint, true)
-		return
-	if parts.pure and not parts.legs and not crowned:
-		# A sensor: its icon on its top, its name alone on the faces.
-		_face_names(card, parts, text, NAME_SIZE, width, 0.0, tint, true)
-		if texture != null: parts.icon = _icons(card, [Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, parts.top + 0.0008, 0))], width * 0.6, icon_tint, texture)
-		return
 	if parts.legs:
-		_face_names(card, parts, text, NAME_SIZE, width, -band * 0.25, tint, true)
+		if parts.operator:
+			text = XREBlueprintGraph.symbol(block)
+			_face_names(card, parts, text, 30 if text.length() == 1 else 20, width, 0.0, tint)
+			return
+		_face_names(card, parts, text, NAME_SIZE, width, -band * 0.25, tint)
 		if texture != null: parts.icon = _icons(card, _faces(width, band * 0.15), band * 0.38, icon_tint, texture)
 		return
-	var written := tint if parts.pure else Color.WHITE
-	match mode:
-		XREFeatureSettings.ICON:
-			if texture != null: parts.icon = _icons(card, _faces(width, 0.0), minf(width * 0.6, band * 0.72), icon_tint, texture)
-		XREFeatureSettings.NAME:
-			_face_names(card, parts, text, NAME_ALONE, width, 0.0, written, true)
-			# The icon on the top, round the pipe: four of it; none where connectors stand.
-			if texture != null and not crowned:
-				var tops: Array[Transform3D] = []
-				for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-					tops.append(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(corner.x * width * 0.26, parts.top + 0.0008, corner.y * width * 0.26)))
-				parts.icon = _icons(card, tops, width * 0.3, icon_tint, texture)
-		XREFeatureSettings.NAME_ON_AIM:
-			if texture != null: parts.icon = _icons(card, _faces(width, 0.0), minf(width * 0.6, band * 0.72), icon_tint, texture)
-			_face_names(card, parts, text, NAME_ALONE, width, 0.0, written, false)
-		_:
-			_face_names(card, parts, text, NAME_SIZE, width, -band * 0.24, written, true)
-			if texture != null: parts.icon = _icons(card, _faces(width, band * 0.2), band * 0.36, icon_tint, texture)
+	var looks := _looks(parts, width, band, options)
+	looks.text = text
+	looks.tint = tint if parts.pure else Color.WHITE
+	looks.texture = texture
+	looks.icon_tint = icon_tint
+	if parts.operator:
+		looks.text = XREBlueprintGraph.symbol(block)
+		looks.fixed = 30 if looks.text.length() == 1 else 20
+		looks.texture = null
+	elif parts.pure and not crowned:
+		# A sensor: its icon on its top, its name alone on the faces.
+		if texture != null:
+			parts.icon = _icons(card, [Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, parts.top + 0.0008, 0))], width * 0.6, icon_tint, texture)
+			looks.top_taken = true
+	else:
+		match options.names:
+			XREFeatureSettings.ICON:
+				looks.icon_alone = texture != null
+			XREFeatureSettings.NAME:
+				looks.most = NAME_ALONE
+				# The icon on the top, round the pipe: four of it; none where connectors stand.
+				if texture != null and not crowned:
+					var tops: Array[Transform3D] = []
+					for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+						tops.append(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(corner.x * width * 0.26, parts.top + 0.0008, corner.y * width * 0.26)))
+					parts.icon = _icons(card, tops, width * 0.3, icon_tint, texture)
+					looks.top_taken = true
+			XREFeatureSettings.NAME_ON_AIM:
+				looks.most = NAME_ALONE
+				looks.on_aim = texture != null
+			_:
+				looks.icon_over = texture != null
+	looks.build(card.node)
+	for face: XRERiserNames.Face in looks.faces:
+		if face.name != null: parts.faces.append(face.name)
+	if parts.icon == null: parts.icon = looks.faces[0].icon
+
+
+## [param parts]'s faces, to be told what they show and built: a node [param width] wide with [param band]
+## between its collars.
+static func _looks(parts: Parts, width: float, band: float, options: Options) -> XRERiserNames:
+	var looks := XRERiserNames.new()
+	looks.width = width
+	looks.band = band
+	looks.end_side = parts.half.x * 2.0
+	looks.top = parts.top
+	looks.icon_only = options.overflow == XREFeatureSettings.ICON_ONLY
+	looks.turns = options.facing == XREFeatureSettings.AFTER_45
+	parts.looks = looks
+	return looks
 
 
 ## Shows a Name on aim node's name in place of its icon while the ray is on it ([param aimed]), or the icon
 ## back; true if that changed. Its card is merged again by the caller.
 static func aim(parts: Parts, aimed: bool) -> bool:
-	if not parts.aimed or parts.names.is_empty() or parts.names[0].visible == aimed: return false
-	for name: Label3D in parts.names: name.visible = aimed
-	if parts.icon != null: parts.icon.visible = not aimed
-	return true
+	return parts.looks != null and parts.looks.aim(aimed)
 
 
 ## The places of a quad on each face, its middle [param height] over the band's.
@@ -353,8 +475,8 @@ static func _faces(width: float, height: float) -> Array[Transform3D]:
 	return places
 
 
-## [param text] on all four faces at [param height], fitted to the face; shown now or only under the ray.
-static func _face_names(card: XREBlueprintCanvas.Card, parts: Parts, text: String, size: int, width: float, height: float, tint: Color, shown: bool) -> void:
+## [param text] on all four faces of a square with legs at [param height], fitted to the face.
+static func _face_names(card: XREBlueprintCanvas.Card, parts: Parts, text: String, size: int, width: float, height: float, tint: Color) -> void:
 	var fitted := fit(text, size, NAME_LEAST, width * 0.9)
 	for face: int in 4:
 		var turn := Basis(Vector3.UP, face * PI * 0.5)
@@ -362,32 +484,27 @@ static func _face_names(card: XREBlueprintCanvas.Card, parts: Parts, text: Strin
 		name.name = "Name"
 		name.modulate = tint
 		name.transform = Transform3D(turn, turn * Vector3(0, height, width * 0.5 + 0.0005))
-		name.visible = shown
 		card.node.add_child(name)
 		parts.faces.append(name)
-		if not shown:
-			parts.names.append(name)
-			parts.aimed = true
 
 
 ## The icon at [param places], one mesh.
 static func _icons(card: XREBlueprintCanvas.Card, places: Array[Transform3D], size: float, tint: Color, texture: Texture2D) -> MeshInstance3D:
-	var visual := XRERig.create_vr_mesh(_quads(places, size), XREBlueprintCanvas.shared_material(tint, true, texture))
+	var visual := XRERig.create_vr_mesh(quads(places, size), XREBlueprintCanvas.shared_material(tint, true, texture))
 	visual.name = "Icon"
 	visual.sorting_offset = OVER_BODY
 	card.node.add_child(visual)
 	return visual
 
 
-## A Value's block: its value on its four sides.
-static func _add_value_faces(node: Node3D, text: String, tint: Color, width: float, height: float) -> void:
+## A Value's block: its value on its four sides, turned as names are.
+static func _add_value_faces(node: Node3D, parts: Parts, text: String, tint: Color, width: float, height: float, options: Options) -> void:
 	var fitted := fit(text, VALUE_SIZE, 11, width * 0.9)
-	for face: int in 4:
-		var turn := Basis(Vector3.UP, face * PI * 0.5)
-		var label := _label(fitted[0], int(fitted[1]))
-		label.modulate = VALUE_TEXT
-		label.transform = Transform3D(turn, turn * Vector3(0, 0, width * 0.5 + 0.0005))
-		node.add_child(label)
+	var looks := _looks(parts, width, height, options)
+	looks.text = str(fitted[0])
+	looks.fixed = int(fitted[1])
+	looks.tint = VALUE_TEXT
+	looks.build(node)
 	_part(node, XREBlueprintCanvas.shared_box(Vector3(width + 0.0006, 0.0012, width + 0.0006)), tint, Vector3(0, height * 0.5, 0))
 
 
@@ -401,6 +518,41 @@ static func title_of(block: Dictionary, heading: StringName) -> String:
 		if not (member.contains(" ") or block.get("kind") in ["break", "make"]): member = member.capitalize()
 		return "%s %s" % [XREBlueprintCanvas.verb_of(block), member]
 	return XREBlueprintCanvas.operation_of(block)
+
+
+## [param block]'s name in full, as the tip's plate says it (the mockup's, D-188): the operation, then what it
+## works on — "object.member", the object by [param object_name] from its target path —: "Set Property ·
+## Lamp.light_energy", "Set Variable · requested_open", "On Area Entered · Button", "Make Vector3 (0, 1, 0)".
+## Its ports are [param inputs]. A target that comes by a wire is not named.
+static func full_name(graph: XREBlueprintGraph, block: Dictionary, inputs: Array, object_name: Callable = Callable()) -> String:
+	var kind := str(block.get("kind", ""))
+	var params: Dictionary = block.get("params", {})
+	var wired: Dictionary[int, bool] = {}
+	for edge: Dictionary in graph.edges:
+		if edge["to"] == block["id"]: wired[int(edge["to_port"])] = true
+	var text := title_of(block, XREFeatureSettings.MEMBER) if kind == "signal" else graph.title_of(block)
+	if kind == "make":
+		var values := PackedStringArray()
+		for index: int in inputs.size():
+			var key := str((inputs[index] as Array)[2]) if (inputs[index] as Array).size() > 2 else str((inputs[index] as Array)[0])
+			if not wired.has(index) and params.has(key): values.append(XREBlueprintTokens.text(params[key], key))
+		if not values.is_empty() and values.size() == inputs.size(): text += " (%s)" % ", ".join(values)
+		return text
+	var object := ""
+	var path := str(params.get("target", ""))
+	var target := XREBlueprintGraph.target_port(block)
+	if not path.is_empty() and not (target >= 0 and wired.has(target)):
+		if object_name.is_valid(): object = str(object_name.call(path))
+		if object.is_empty() and path != "." and not path.ends_with(".."): object = path.get_file()
+	var member := XREBlueprintCanvas.member_of(block) if kind != "signal" and kind != "break" and XREBlueprintCanvas.can_head(block) else ""
+	# A loop works on the variable it is given.
+	if kind.begins_with("for_each"):
+		for edge: Dictionary in graph.edges:
+			if edge["to"] != block["id"]: continue
+			var source := graph.find_node(edge["from"])
+			if source.get("kind") == "get_variable": member = str((source.get("params", {}) as Dictionary).get("variable", ""))
+	var detail := object if member.is_empty() else member if object.is_empty() else object + "." + member
+	return text if detail.is_empty() else "%s · %s" % [text, detail]
 
 
 ## [param text] at [param size] or smaller down to [param least] so that it fits [param room], cut with an
@@ -1062,7 +1214,7 @@ static func _edges(width: float, band: float) -> Mesh:
 
 
 ## One mesh of square quads [param size] across at [param places], facing +Z of each, textured whole.
-static func _quads(places: Array[Transform3D], size: float) -> ArrayMesh:
+static func quads(places: Array[Transform3D], size: float) -> ArrayMesh:
 	var key := [&"quads", places, size]
 	if _meshes.has(key): return _meshes[key]
 	var vertices := PackedVector3Array()

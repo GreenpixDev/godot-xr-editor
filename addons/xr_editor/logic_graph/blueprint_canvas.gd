@@ -307,6 +307,17 @@ const ELBOW_SIDE := 0.085
 const RISER_TIP_GAP := 0.05
 ## Riser: how much nearer than it is the tip sorts, in metres: past any node of the graph.
 const RISER_TIP_SORT := 10.0
+## Name tip (D-188, the mockup's): how far towards the head the plate stands from the ray's point or the
+## node's middle; At ray, how far across and up from it; Auto, the gaps beside and over the node as seen a
+## metre ahead, how far nodes are looked at, the cover that still counts as free, and the head's move that
+## places it again.
+const TIP_TOWARDS := 0.07
+const TIP_OFF := Vector2(0.008, 0.01)
+const TIP_ASIDE := 0.007
+const TIP_ABOVE := 0.009
+const TIP_NEIGHBOURS := 0.8
+const TIP_FREE := 0.000001
+const TIP_HEAD_STEP := 0.05
 ## A node let go nearer than this to a column's axis, horizontally, stands on it (item 6, proposal).
 const COLUMN_SNAP := 0.05
 ## A Target pin turns to its scene object again once the object has moved this far.
@@ -715,6 +726,11 @@ var _riser_yaws: Dictionary[int, float] = {}
 var _riser_options := XREBlueprintRiser.Options.new()
 var _belt_mode := XREFeatureSettings.DRAW_IO
 var _riser_layout := XREFeatureSettings.COLUMNS
+## Name tip (D-188), and the node a second hand stretches, drawn unmerged but for its tags; -1 for none.
+var _name_tip := XREFeatureSettings.AUTO
+var _stretching := -1
+## The way each Riser node's faces were turned, by its block, for the node made again.
+var _riser_ways: Dictionary[int, PackedInt32Array] = {}
 ## Graph detail By distance (D-172): cards lose detail with their distance from the head, by Detail distance's scale.
 var _detail := false
 var _detail_scale := 1.0
@@ -729,6 +745,15 @@ var _distant_head := Vector3.INF
 ## The title over a far card under a ray (D-172), and the cards under each hand's ray.
 var _tip: Node3D
 var _tip_label: Label3D
+## Name tip Auto and At ray (D-188): the plate; the node it is for, where that and the head were when Auto
+## placed it, and the side it took; where each hand's ray meets a node.
+var _plate: XRERiserTip
+var _plate_of := -1
+var _plate_node := Transform3D.IDENTITY
+var _plate_head := Vector3.ZERO
+var _plate_side := -1
+var _tip_point_right := Vector3.INF
+var _tip_point_left := Vector3.INF
 var _tip_right := -1
 var _tip_left := -1
 ## How many cards changed their level, for the lab and the tests.
@@ -1373,6 +1398,25 @@ func get_riser_modes() -> Array[StringName]:
 			XREFeatureSettings.LONG_NECKS if options.long_necks else XREFeatureSettings.FLUSH]
 
 
+## Riser's names and node heights (D-188): Node height, Name overflow, Name facing and Name tip, as values
+## of their settings. Take effect on the next [method rebuild]; true if they changed.
+func set_riser_looks(height: StringName, overflow: StringName, facing: StringName, tip: StringName) -> bool:
+	if [height, overflow, facing, tip] == get_riser_looks(): return false
+	_pick_version += 1
+	_riser_options.stretches = height == XREFeatureSettings.STRETCHES
+	_riser_options.overflow = overflow
+	_riser_options.facing = facing
+	_name_tip = tip
+	_riser_laid.clear()
+	return true
+
+
+## Riser's names and node heights as [method set_riser_looks] takes them.
+func get_riser_looks() -> Array[StringName]:
+	return [XREFeatureSettings.STRETCHES if _riser_options.stretches else XREFeatureSettings.FIXED,
+			_riser_options.overflow, _riser_options.facing, _name_tip]
+
+
 ## The graph space shown.
 func get_space() -> StringName:
 	return _space
@@ -1640,6 +1684,7 @@ func _commit_riser(document: XREBlueprintDocument, ids: Array[int], snap: bool =
 				nearest = card
 		if nearest != null: moved.node.position = Vector3(nearest.node.position.x, moved.node.position.y, nearest.node.position.z)
 	var state := document.graph.snapshot()
+	var label := "Move Blocks"
 	for block: Dictionary in state["nodes"]:
 		var card := _find_card(int(block["id"]))
 		if card == null or card.riser == null: continue
@@ -1651,7 +1696,12 @@ func _commit_riser(document: XREBlueprintDocument, ids: Array[int], snap: bool =
 		else: place.erase("yaw")
 		if not card.tilt.is_equal_approx(Basis.IDENTITY): place["tilt"] = card.tilt.get_rotation_quaternion()
 		else: place.erase("tilt")
-	return document.perform(document.commit.bind("Move Blocks", state), &"vr_graph")
+		# Node height Stretch (D-188): a node stretched in this hold keeps its height; with Fixed none changes.
+		if card.riser.stretches and absf(card.riser.stretch - card.riser.kept_stretch) > 0.0005:
+			label = "Stretch Block"
+			if card.riser.stretch > 0.0005: place["stretch"] = snappedf(card.riser.stretch, 0.0001)
+			else: place.erase("stretch")
+	return document.perform(document.commit.bind(label, state), &"vr_graph")
 
 
 ## The pin of port [param port] of card [param id], an input's with [param input]; null for none.
@@ -1825,6 +1875,7 @@ func turn_held(id: int, turn: Basis, contact: Vector3, local_contact: Vector3) -
 	_pick_version += 1
 	card.node.basis = turn * Basis(Vector3.UP, card.yaw) * card.tilt
 	card.node.global_position = contact - card.node.global_basis * local_contact
+	_face_riser(card)
 	update_wires()
 
 
@@ -1844,7 +1895,70 @@ func preview_carry(id: int, turn: Basis, contact: Vector3, local_contact: Vector
 	card.tilt = (yaw.inverse() * card.node.basis.orthonormalized()).orthonormalized()
 	card.node.global_position = contact - card.node.global_basis * local_contact
 	_lay_held([id])
+	_face_riser(card)
 	update_wires()
+
+
+## Node height Stretch (D-188): whether node [param id] can be made taller.
+func can_stretch(id: int) -> bool:
+	var card := _find_card(id)
+	return card != null and card.riser != null and card.riser.stretches
+
+
+## How much taller than standard node [param id] stands now, and the most it can.
+func get_stretch(id: int) -> float:
+	var card := _find_card(id)
+	return card.riser.stretch if card != null and card.riser != null else 0.0
+
+
+func stretch_limit(id: int) -> float:
+	var card := _find_card(id)
+	return maxf(0.0, XREBlueprintRiser.TALLEST - card.riser.standard) if card != null and card.riser != null else 0.0
+
+
+## Where node [param id]'s middle is and which way its axis points, in the world.
+func get_node_pose(id: int) -> Transform3D:
+	var card := _find_card(id)
+	return card.node.global_transform if card != null else Transform3D.IDENTITY
+
+
+## A second hand stretches the held node [param id] (D-188): it stands [param stretch] taller than standard
+## with its middle at [param middle] (global), turned as it is, its body, collars and faces moved rather than
+## made again; [method commit_move] keeps it.
+func preview_stretch(id: int, stretch: float, middle: Vector3) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null or not card.riser.stretches: return
+	_pick_version += 1
+	card.held_frame = Engine.get_process_frames()
+	var starts := _stretching != id
+	_stretching = id
+	if not is_equal_approx(stretch, card.riser.stretch):
+		XREBlueprintRiser.stretch_to(card, card.riser, stretch)
+	card.node.global_position = middle
+	if starts and _loose.has(id): _loose[id] = false
+	_lay_held([id])
+	if starts: _merge_card(card)
+	update_wires()
+
+
+## The second hand let the stretched node go: it is drawn as any held node again.
+func end_stretch() -> void:
+	var card := _find_card(_stretching) if _stretching >= 0 else null
+	_stretching = -1
+	if card == null: return
+	if _loose.has(card.id): _loose[card.id] = false
+	_merge_card(card)
+
+
+## Turns [param card]'s faces as its orientation asks (Name facing After 45°, D-188), merging it again if any
+## turned.
+func _face_riser(card: Card) -> void:
+	if card.riser == null or card.riser.looks == null: return
+	var world := card.node.global_basis if card.node.is_inside_tree() else card.node.basis
+	if not card.riser.looks.lay((world.inverse() * Vector3.UP).normalized()): return
+	_riser_ways[card.id] = card.riser.looks.get_ways()
+	if _loose.has(card.id): _loose[card.id] = false
+	if card.merge != null: _merge_card(card)
 
 
 ## Node inspect: shows the Riser node [param id] the part [param amount] (0 to 1) of the way from its place
@@ -1860,6 +1974,7 @@ func preview_inspect(id: int, center: Vector3, turn: Basis, amount: float) -> vo
 		var home := card.node.global_transform
 		var part := Basis(Quaternion.IDENTITY.slerp(turn.get_rotation_quaternion(), amount))
 		card.node.global_transform = Transform3D(part * home.basis, home.origin.lerp(center, amount))
+	_face_riser(card)
 	update_wires()
 
 
@@ -1878,6 +1993,7 @@ func keep_turn(id: int, turn: Basis, free: bool = false) -> void:
 		card.yaw = wrapf(card.yaw + snappedf(yaw, PI * 0.5), -PI, PI)
 	_orient(card)
 	_lay_belts(card)
+	_face_riser(card)
 
 
 ## The nodes of the column of graph edge [param edge], an execution pipe (item 6): the nodes standing on its
@@ -2039,6 +2155,9 @@ func _add_riser_node(card: Card, graph: XREBlueprintGraph, block: Dictionary) ->
 	card.plus.visible = false
 	card.labels.assign(card.node.find_children("", "Label3D", true, false))
 	_orient(card)
+	# A node made again keeps which way its faces were turned, so that the 5° margin holds across it.
+	if card.riser.looks != null and _riser_ways.has(card.id): card.riser.looks.set_ways(_riser_ways[card.id])
+	_face_riser(card)
 	_cards.append(card)
 
 
@@ -2163,6 +2282,7 @@ func get_parameter_modes() -> Array[StringName]:
 func center_graph(graph: XREBlueprintGraph) -> void:
 	_pick_version += 1
 	# Another graph's parts keep nothing of the last one's turn or mirror.
+	_riser_ways.clear()
 	_parts = []
 	_offset = Vector2.ZERO
 	_depth = 0.0
@@ -2222,11 +2342,14 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 	for link: Wire in _variable_links: _free_wire(link)
 	_cards.clear()
 	_loose.clear()
+	_stretching = -1
 	_level_queue.clear()
 	# The title over a far card (D-172) was the old card's: it goes until a ray is on a new one (D-173).
 	_tip_right = -1
 	_tip_left = -1
 	if _tip != null: _tip.visible = false
+	if _plate != null: _plate.visible = false
+	_plate_of = -1
 	_wires.clear()
 	_variable_links.clear()
 	_bend_right = Vector2i(-1, -1)
@@ -3343,6 +3466,7 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 	for index: int in _cards.size():
 		if _cards[index].id != blocks[index]["id"]: return false
 	if riser(): _lay_riser(graph)
+	var stretched: Array[Card] = []
 	for index: int in _cards.size():
 		var card := _cards[index]
 		if card.riser != null:
@@ -3351,6 +3475,12 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 			card.yaw = card.block_yaw
 			card.block_tilt = riser_tilt(blocks[index])
 			card.tilt = card.block_tilt
+			# A node's height, kept or taken back (D-188), without making it again.
+			if card.riser.stretches:
+				card.riser.kept_stretch = minf(XREBlueprintRiser.stretch_of(blocks[index]), XREBlueprintRiser.TALLEST - card.riser.standard)
+				if not is_equal_approx(card.riser.stretch, card.riser.kept_stretch):
+					XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch)
+					stretched.append(card)
 			_refresh_pins(card, blocks[index])
 			continue
 		card.base = position_from_block(blocks[index])
@@ -3364,6 +3494,10 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 	for link: Wire in _variable_links: _reload_bends(graph, link)
 	for link: Wire in _scene_links: _reload_bends(graph, link)
 	_lay_belts()
+	for card: Card in _cards: _face_riser(card)
+	for card: Card in stretched:
+		if _loose.has(card.id): _loose[card.id] = false
+		_merge_card(card)
 	update_wires()
 	return true
 
@@ -3449,7 +3583,13 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 	card.held_face = INF
 	card.node.transform = pose
 	_orient(card)
-	if card.riser != null: _lay_held([id])
+	if card.riser != null:
+		if _stretching == id: end_stretch()
+		if card.riser.stretches and not is_equal_approx(card.riser.stretch, card.riser.kept_stretch):
+			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch)
+			if _loose.has(id): _loose[id] = false
+		_lay_held([id])
+		_face_riser(card)
 	update_wires()
 
 
@@ -5833,13 +5973,15 @@ func _merge_card(card: Card) -> void:
 	var tags: Array[Node3D] = []
 	if loose and card.level == 0: tags = _tag_boards(card)
 	card.merge.set_boards(tags)
+	# A stretched node's body and faces move every frame: all draw themselves, its tags still turn to the eye.
+	var stretching := card.id == _stretching
 	if _merge_whole:
 		_merge_parts.clear()
-		_flat_parts(card.node, _merge_parts, loose)
+		if not stretching: _flat_parts(card.node, _merge_parts, loose)
 		card.merge.set_parts(_merge_parts.duplicate())
 	if _merge_text:
 		var labels: Array[Label3D] = []
-		_card_labels(card.node, labels, loose)
+		if not stretching: _card_labels(card.node, labels, loose)
 		card.merge.set_labels(labels)
 	if _detail: card.merge.set_hidden(_level_hidden(card))
 	card.merge.merge()
@@ -6174,8 +6316,15 @@ func _hover_tip(id: int, right: bool) -> void:
 	else: _tip_left = id
 	var shown := _tip_right if _tip_right >= 0 else _tip_left
 	var card := _find_card(shown) if shown >= 0 else null
-	# Riser: the whole name of any node under a ray, near or far (the mockup's tip under the ray).
+	# Riser: the whole name of any node under a ray, near or far (the mockup's tip under the ray); with Name
+	# tip Auto or At ray, its name in full on a plate (D-188).
 	var riser_tip := card != null and card.riser != null
+	if riser_tip and _name_tip != XREFeatureSettings.OVER_NODE:
+		if _tip != null: _tip.visible = false
+		_show_plate(card, _tip_point_right if _tip_right >= 0 else _tip_point_left)
+		return
+	if _plate != null: _plate.visible = false
+	_plate_of = -1
 	if card == null or not riser_tip and (not _detail or card.level == 0):
 		if _tip != null: _tip.visible = false
 		return
@@ -6215,9 +6364,106 @@ func _hover_tip(id: int, right: bool) -> void:
 	_tip.visible = true
 
 
-## The title over a far card, for the tests: its text, empty when it is hidden.
+## The title over a far card, for the tests: its text, empty when it is hidden; a Riser node's plate's.
 func tip_text() -> String:
+	if _plate != null and _plate.visible: return _plate.label.text
 	return _tip_label.text if _tip != null and _tip.visible else ""
+
+
+## Where the plate of the node under a ray stands, for the tests; null when it is hidden.
+func tip_plate() -> XRERiserTip:
+	return _plate if _plate != null and _plate.visible else null
+
+
+## The point (global) the [param right] hand's ray, or the other's, meets a node at, for the tip at it; before
+## [method hover_actions].
+func point_tip(point: Vector3, right: bool) -> void:
+	if right: _tip_point_right = point
+	else: _tip_point_left = point
+
+
+## How the scene names the object at a block's target path, for the full names of Riser nodes (D-188):
+## [param object_name] takes the path and gives the name or nothing. Takes effect on the next [method rebuild].
+func set_object_names(object_name: Callable) -> void:
+	_riser_options.object_name = object_name
+
+
+## Name tip Auto and At ray (D-188): the plate with [param card]'s name in full — At ray by [param point]
+## (global, INF for the node's middle), moved every frame; Auto beside the node, placed again only when the
+## node under the ray, its place or the head has changed.
+func _show_plate(card: Card, point: Vector3) -> void:
+	if _plate == null:
+		_plate = XRERiserTip.new()
+		add_child(_plate)
+	_plate.set_text(card.riser.full)
+	var head := _head_position
+	var node := card.node.global_transform
+	var middle := node.origin
+	var seen := maxf(middle.distance_to(head), 1.0)
+	var forward := (middle - head).normalized()
+	var right := forward.cross(Vector3.UP)
+	right = right.normalized() if right.length_squared() > 0.000001 else Vector3.RIGHT
+	var up := right.cross(forward)
+	var facing := Basis(right, up, -forward)
+	var size := _plate.size * seen
+	if _name_tip == XREFeatureSettings.AT_RAY:
+		var at := point if point.is_finite() else middle
+		var near := at + (head - at).normalized() * TIP_TOWARDS + (right * TIP_OFF.x + up * TIP_OFF.y) * seen
+		_plate.global_transform = Transform3D(facing.scaled(Vector3.ONE * seen), near + (right * size.x + up * size.y) * 0.5)
+		_plate_of = card.id
+		_plate.visible = true
+		return
+	if _plate_of == card.id and _plate.visible and node.is_equal_approx(_plate_node) and head.distance_to(_plate_head) < TIP_HEAD_STEP: return
+	var side := _plate_side if _plate_of == card.id else -1
+	_plate_of = card.id
+	_plate_node = node
+	_plate_head = head
+	# Seen from the head, a metre ahead: a point's place across and up.
+	var view := Transform3D(facing, head).affine_inverse()
+	var own := _seen_rect(card, view)
+	var heart := _seen_point(view * middle)
+	var depth := maxf(0.1, middle.distance_to(head) - TIP_TOWARDS)
+	var angle := size / depth
+	var beside := Rect2(own.end.x + TIP_ASIDE, heart.y - angle.y * 0.5, angle.x, angle.y)
+	var over := Rect2(heart.x - angle.x * 0.5, own.end.y + TIP_ABOVE, angle.x, angle.y)
+	var other_side := Rect2(own.position.x - TIP_ASIDE - angle.x, heart.y - angle.y * 0.5, angle.x, angle.y)
+	var covered := Vector3.ZERO
+	for other: Card in _cards:
+		if other == card or other.riser == null or other.node.position.distance_squared_to(card.node.position) > TIP_NEIGHBOURS * TIP_NEIGHBOURS: continue
+		var rect := _seen_rect(other, view)
+		covered.x += beside.intersection(rect).get_area()
+		covered.y += over.intersection(rect).get_area()
+		covered.z += other_side.intersection(rect).get_area()
+	# It keeps its side while that side stays free; else the first free one — beside, over, the other side —,
+	# else the least covered.
+	if side < 0 or covered[side] > TIP_FREE:
+		side = 0 if covered.x <= TIP_FREE else 1 if covered.y <= TIP_FREE else 2 if covered.z <= TIP_FREE else covered.min_axis_index()
+	_plate_side = side
+	var chosen := beside if side == 0 else over if side == 1 else other_side
+	var spot := chosen.get_center()
+	_plate.global_transform = Transform3D(facing.scaled(Vector3.ONE * seen), head + (right * spot.x + up * spot.y + forward) * depth)
+	_plate.visible = true
+
+
+## The side Auto's plate stands at, for the tests: 0 beside the node, 1 over it, 2 at its other side.
+func tip_side() -> int:
+	return _plate_side if _plate != null and _plate.visible else -1
+
+
+## Where [param local] of a view is seen: across and up, a metre ahead.
+static func _seen_point(local: Vector3) -> Vector2:
+	var depth := maxf(0.05, -local.z)
+	return Vector2(local.x, local.y) / depth
+
+
+## The rectangle [param card] with all a ray can hit of it takes in [param view].
+func _seen_rect(card: Card, view: Transform3D) -> Rect2:
+	if not card.reach_known: _measure_reach(card)
+	var to_view := view * card.node.global_transform
+	var rect := Rect2(_seen_point(to_view * card.reach.get_endpoint(0)), Vector2.ZERO)
+	for corner: int in range(1, 8):
+		rect = rect.expand(_seen_point(to_view * card.reach.get_endpoint(corner)))
+	return rect
 
 
 ## The labels under [param node] a text merge may take (D-171).
