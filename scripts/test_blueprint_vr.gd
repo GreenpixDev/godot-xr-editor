@@ -622,9 +622,10 @@ func _test_riser_hands() -> void:
 		_document.set_feature(XREFeatureSettings.NODE_GRAB, XREFeatureSettings.AS_OBJECT, XREDocument.Source.PANEL)
 		await _frames()
 		await _riser_object_grip(id)
+		await _riser_stretch(id)
 		await _riser_inspect(id)
 	while _service.blueprint.history.get_version() > start: _service.blueprint.undo()
-	for key: StringName in [XREFeatureSettings.NODE_TURN, XREFeatureSettings.NODE_GRAB, XREFeatureSettings.NODE_INSPECT]:
+	for key: StringName in [XREFeatureSettings.NODE_TURN, XREFeatureSettings.NODE_GRAB, XREFeatureSettings.NODE_INSPECT, XREFeatureSettings.STRETCH_FROM]:
 		_document.set_feature(key, XREFeatureSettings.get_default(key), XREDocument.Source.PANEL)
 	_aim(Vector3(5, 4, -2))
 	_check(_document.set_feature(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.CARDS, XREDocument.Source.PANEL), "Graph space back to Cards")
@@ -792,6 +793,8 @@ func _riser_object_grip(id: int) -> void:
 	_left.set_input(&"grip", 0.0)
 	_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 	_left.invalidate_pose(&"grip")
+	# It stretched the node while down (D-188): the first hand has it again a frame later.
+	await _frames()
 	# The wrist rolls and tips, the hand where it is.
 	_right.set_pose(&"aim", Transform3D(Basis(Vector3.RIGHT, 0.3) * Basis(Vector3.BACK, 1.1), center + Vector3(0, 0, 0.4)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 	await _frames()
@@ -805,6 +808,69 @@ func _riser_object_grip(id: int) -> void:
 	_service.blueprint.undo()
 	await _frames(6)
 	_check(_same_turn(_riser_node(id).node.global_basis, start), "As object: undo stands it back")
+
+
+## Node height Stretch (D-188): with Node grab As object the other hand's grip stretches a held node as the
+## hands move apart along it, about its middle or with the far end only; let go, the first hand carries it on
+## without a jump, and its release keeps the height in one step. Fixed: that grip does nothing.
+func _riser_stretch(id: int) -> void:
+	var pointers := _service.get("_pointers") as Array
+	for value: StringName in [XREFeatureSettings.BOTH_WAYS, XREFeatureSettings.PULLED_END]:
+		_document.set_feature(XREFeatureSettings.STRETCH_FROM, value, XREDocument.Source.PANEL)
+		await _frames()
+		var version := _service.blueprint.history.get_version()
+		var middle := _riser_node(id).node.global_position
+		var height := _riser_node(id).height
+		_aim(middle)
+		_right.set_input(&"grip", 1.0)
+		await _frames()
+		_hold_left(middle + Vector3(0.12, 0.05, 0.4))
+		_left.set_input(&"grip", 1.0)
+		await _frames()
+		_check((pointers[1] as XREBlueprints.Pointer).stretching == pointers[0], "%s: the left grip joins the held node to stretch it" % value)
+		_hold_left(middle + Vector3(0.12, 0.11, 0.4))
+		await _frames()
+		var card := _riser_node(id)
+		_check(absf(card.height - height - 0.06) < 0.0025, "%s: the node stands as much taller as the hands moved apart: %f from %f" % [value, card.height, height])
+		var shift := card.node.global_position - middle
+		var wanted := Vector3.ZERO if value == XREFeatureSettings.BOTH_WAYS else Vector3(0, 0.03, 0)
+		_check(shift.distance_to(wanted) < 0.003, "%s: its middle: %s" % [value, shift])
+		var stood := card.node.global_position
+		_left.set_input(&"grip", 0.0)
+		await _frames()
+		_check(_riser_node(id).node.global_position.distance_to(stood) < 0.002, "%s: the second grip let go, nothing jumps" % value)
+		_right.set_input(&"grip", 0.0)
+		await _frames(8)
+		var place := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE)
+		_check(_service.blueprint.history.get_version() == version + 1 and absf(float(place.get("stretch", 0.0)) - 0.06) < 0.0025,
+				"%s: let go, the height is kept, one step: %s" % [value, place])
+		_check(absf(_riser_node(id).height - height - 0.06) < 0.0025, "%s: and the node stands so" % value)
+		_service.blueprint.undo()
+		await _frames(6)
+		_check(absf(_riser_node(id).height - height) < 0.0001, "%s: undo takes it back" % value)
+		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		_left.invalidate_pose(&"grip")
+		await _frames()
+	_document.set_feature(XREFeatureSettings.NODE_HEIGHT, XREFeatureSettings.FIXED, XREDocument.Source.PANEL)
+	await _frames(6)
+	var center := _riser_node(id).node.global_position
+	var version := _service.blueprint.history.get_version()
+	_aim(center)
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	_hold_left(center + Vector3(0.12, 0.05, 0.4))
+	_left.set_input(&"grip", 1.0)
+	await _frames()
+	_check((pointers[1] as XREBlueprints.Pointer).stretching == null, "Fixed: the other grip stretches nothing")
+	_left.set_input(&"grip", 0.0)
+	_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	_left.invalidate_pose(&"grip")
+	await _frames()
+	_right.set_input(&"grip", 0.0)
+	await _frames(8)
+	while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
+	_document.set_feature(XREFeatureSettings.NODE_HEIGHT, XREFeatureSettings.STRETCHES, XREDocument.Source.PANEL)
+	await _frames(6)
 
 
 ## Node inspect To hand (D-185): a trigger on a node brings it to that hand, which it follows; the other

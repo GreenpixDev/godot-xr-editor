@@ -15,8 +15,9 @@ const BORDER := 0.0006
 const BACK := Color(0.086, 0.102, 0.141, 0.95)
 ## White at 0.3 over the back.
 const RIM := Color(0.36, 0.37, 0.4, 0.96)
-## Sorted over the nodes' bodies, which are transparent at the top priority too.
-const SORT := 10.0
+## Sorted over the nodes' bodies, transparent at the top priority too, and over the node in Front focus, whose
+## parts sort from 100 up by how far to its front they stand ([constant XREBlueprintFocus.DEPTH_SORTING], D-075).
+const SORT := 500.0
 
 ## The plate's width and height at its own scale.
 var size := Vector2.ZERO
@@ -30,6 +31,7 @@ func _init() -> void:
 	if _material == null:
 		_material = XREBlueprintCanvas.material(Color.WHITE, true)
 		_material.vertex_color_use_as_albedo = true
+		_material.vertex_color_is_srgb = true
 		_material.no_depth_test = true
 	_plate = XRERig.create_vr_mesh(ArrayMesh.new(), _material)
 	_plate.sorting_offset = SORT

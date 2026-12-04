@@ -740,6 +740,104 @@ func _shot_riser(head: Vector3) -> void:
 	await _frames(6)
 
 
+## XRE_SHOT_ONLY=stretch: Riser's names and heights (D-188) on the open graph — the node with the longest name
+## standing, on its side at the standard height and stretched until the name fits, tipped forward with an end
+## to the head, and with Name overflow Ellipsis; then the tip's plate At ray, Auto and the name Over node.
+## The turns and stretches are previews, taken back; the settings back at the end.
+func _shot_stretch(head: Vector3) -> void:
+	var features := _document.features
+	var keys: Array[StringName] = XREFeatureSettings.get_keys(XREFeatureSettings.Category.EDITOR, &"riser")
+	var before: Array[StringName] = []
+	for key: StringName in keys: before.append(features.get_value(key))
+	for key: StringName in keys: features.set_value(key, XREFeatureSettings.get_default(key), false)
+	features.set_value(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.RISER, false)
+	await _frames(10)
+	var canvas := _service.canvas
+	var chosen := _longest_name()
+	if chosen < 0:
+		print("shot_blueprint_vr: no node to stretch")
+	else:
+		var front := head - _riser_card(chosen).node.global_position
+		front.y = 0.0
+		front = front.normalized() if not front.is_zero_approx() else Vector3.BACK
+		var side := Vector3.UP.cross(front)
+		var home := _riser_card(chosen).node.transform
+		print("shot_blueprint_vr: stretching '%s'" % _riser_card(chosen).riser.full)
+		await _shot_node(chosen, "50_stretch_a_standing", front, 0.34)
+		# On its side, across the view.
+		canvas.keep_turn(chosen, Basis(front, PI * 0.5), true)
+		await _shot_node(chosen, "50_stretch_b_lying", front, 0.34)
+		var stretch := _fitting_stretch(chosen)
+		print("shot_blueprint_vr: the name fits lying at %d mm" % roundi(_riser_card(chosen).height * 1000.0))
+		await _shot_node(chosen, "50_stretch_c_lying_stretched", front, 0.4)
+		await _shot_node(chosen, "50_stretch_d_lying_above", (front + Vector3.UP * 1.1).normalized(), 0.4)
+		canvas.preview_transform(chosen, home)
+		await _frames(4)
+		canvas.preview_stretch(chosen, stretch, _riser_card(chosen).node.global_position)
+		await _shot_node(chosen, "50_stretch_e_standing_stretched", (front + side * 0.6).normalized(), 0.45)
+		# Tipped forward past upright: its top end to the head.
+		canvas.preview_transform(chosen, home)
+		canvas.keep_turn(chosen, Basis(side, PI * 0.5), true)
+		await _shot_node(chosen, "50_stretch_f_pitched", front, 0.32)
+		canvas.preview_transform(chosen, home)
+		features.set_value(XREFeatureSettings.NAME_OVERFLOW, XREFeatureSettings.ELLIPSIS, false)
+		await _frames(8)
+		canvas.keep_turn(chosen, Basis(front, PI * 0.5), true)
+		await _shot_node(chosen, "50_stretch_g_ellipsis_lying", front, 0.34)
+		canvas.preview_transform(chosen, home)
+		features.set_value(XREFeatureSettings.NAME_OVERFLOW, XREFeatureSettings.ICON_ONLY, false)
+		for value: StringName in XREFeatureSettings.get_values(XREFeatureSettings.NAME_TIP):
+			features.set_value(XREFeatureSettings.NAME_TIP, value, false)
+			await _frames(8)
+			var card := _riser_card(chosen)
+			var at := card.node.global_position + front * (card.riser.half.y + 0.001) + side * 0.02
+			_aim(at, (front + side * 0.35 + Vector3.DOWN * 0.2).normalized())
+			_look(card.node.global_position + front * 0.55 + Vector3.UP * 0.12, card.node.global_position)
+			await _frames(6)
+			print("shot_blueprint_vr: Name tip %s says '%s', side %d" % [value, canvas.tip_text(), canvas.tip_side()])
+			await _shot("51_tip_%s" % value)
+			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+	for index: int in keys.size(): features.set_value(keys[index], before[index], false)
+	await _frames(4)
+
+
+## The stretchable Riser node of the open graph with the longest name, -1 for none.
+func _longest_name() -> int:
+	var found := -1
+	var length := 0.0
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if card.riser == null or not card.riser.stretches: continue
+		var wide := XREBlueprintCanvas.text_width(card.riser.name, XREBlueprintRiser.NAME_SIZE)
+		if wide > length:
+			length = wide
+			found = card.id
+	return found
+
+
+func _riser_card(id: int) -> XREBlueprintCanvas.Card:
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if card.id == id: return card
+	return null
+
+
+## Stretches node [param id] a step at a time until a face shows its name, and returns that stretch.
+func _fitting_stretch(id: int) -> float:
+	var canvas := _service.canvas
+	var stretch := 0.0
+	while stretch < canvas.stretch_limit(id) and not _riser_card(id).riser.faces.any(func(label: Label3D) -> bool: return label.visible):
+		stretch = minf(stretch + 0.004, canvas.stretch_limit(id))
+		canvas.preview_stretch(id, stretch, _riser_card(id).node.global_position)
+	return stretch
+
+
+## Shoots node [param id] from [param reach] away towards [param front].
+func _shot_node(id: int, name: String, front: Vector3, reach: float) -> void:
+	var at := _riser_card(id).node.global_position
+	_look(at + front * reach + Vector3.UP * 0.03, at)
+	await _frames(6)
+	await _shot(name)
+
+
 ## XRE_SHOT_ONLY=connectors: Riser ports Connectors (D-186) on the open graph with a block of each form added
 ## for the shot, in Parts and tags (Flush and Long necks) and Tags only: from the head and the corner, then
 ## each form close, alone, from the front, the side, behind and above. The settings back at the end.
@@ -958,9 +1056,10 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors", "stretch"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
 			"riser": await _shot_riser(head)
+			"stretch": await _shot_stretch(head)
 			"connectors": await _shot_connectors(head)
 			"pins": await _shot_pins()
 			"probe": await _shot_probe(head, host)
