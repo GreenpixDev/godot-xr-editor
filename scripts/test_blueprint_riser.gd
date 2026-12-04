@@ -1062,8 +1062,10 @@ func _test_stretched_as_new() -> void:
 	_canvas.set_space(s.RISER)
 	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
 	for variant: Array in [["belts", s.BELTS, s.PARTS_AND_TAGS, s.FLUSH], ["parts", s.CONNECTORS, s.PARTS_AND_TAGS, s.FLUSH],
-			["long necks", s.CONNECTORS, s.PARTS_AND_TAGS, s.LONG_NECKS], ["tags", s.CONNECTORS, s.TAGS_ONLY, s.FLUSH]]:
-		_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, variant[1] as StringName, variant[2] as StringName, variant[3] as StringName)
+			["long necks", s.CONNECTORS, s.PARTS_AND_TAGS, s.LONG_NECKS], ["tags", s.CONNECTORS, s.TAGS_ONLY, s.FLUSH],
+			["ends", s.BELTS, s.PARTS_AND_TAGS, s.FLUSH, s.ENDS_CURVED]]:
+		var route: StringName = variant[4] if variant.size() > 4 else s.TO_NEIGHBOUR
+		_modes(s.DRAW_IO, route, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, variant[1] as StringName, variant[2] as StringName, variant[3] as StringName)
 		var tried := PackedStringArray()
 		var wrong := PackedStringArray()
 		for block: Dictionary in doc.graph.nodes.duplicate():

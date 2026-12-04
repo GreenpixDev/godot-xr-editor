@@ -766,6 +766,7 @@ func _shot_stretch(head: Vector3) -> void:
 		await _shot_node(chosen, "50_stretch_a_standing", front, 0.34)
 		# On its side, across the view.
 		canvas.keep_turn(chosen, Basis(front, PI * 0.5), true)
+		canvas.update_wires()
 		await _shot_node(chosen, "50_stretch_b_lying", front, 0.34)
 		var stretch := _fitting_stretch(chosen)
 		print("shot_blueprint_vr: the name fits lying at %d mm" % roundi(_riser_card(chosen).height * 1000.0))
@@ -778,11 +779,13 @@ func _shot_stretch(head: Vector3) -> void:
 		# Tipped forward past upright: its top end to the head.
 		canvas.preview_transform(chosen, home)
 		canvas.keep_turn(chosen, Basis(side, PI * 0.5), true)
+		canvas.update_wires()
 		await _shot_node(chosen, "50_stretch_f_pitched", front, 0.32)
 		canvas.preview_transform(chosen, home)
 		features.set_value(XREFeatureSettings.NAME_OVERFLOW, XREFeatureSettings.ELLIPSIS, false)
 		await _frames(8)
 		canvas.keep_turn(chosen, Basis(front, PI * 0.5), true)
+		canvas.update_wires()
 		await _shot_node(chosen, "50_stretch_g_ellipsis_lying", front, 0.34)
 		canvas.preview_transform(chosen, home)
 		features.set_value(XREFeatureSettings.NAME_OVERFLOW, XREFeatureSettings.ICON_ONLY, false)
