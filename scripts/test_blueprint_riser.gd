@@ -123,6 +123,9 @@ func _test_ends() -> void:
 			PackedVector2Array([Vector2(lim, 0), Vector2.ZERO]), lim)
 	_check(held[0].is_equal_approx(Vector2(lim, 0)) and held[1].distance_to(held[0]) >= XRERiserEnds.MIN_APART - 0.0002,
 			"a pinned connector stays, the one pulled there moves off it: %s" % str(held))
+	var pair := _ends([Vector2(0.3, 0.0), Vector2(0.3, 0.0)], [1, 0], lim)
+	_check(pair[1].distance_to(Vector2(lim, 0)) < 0.00001 and pair[0].distance_to(Vector2(lim - XRERiserEnds.MIN_APART, 0)) < 0.00001,
+			"two pulled to one place of the rim: one stays on it, the other 23.5 mm inward: %s" % str(pair))
 	var eight: Array = []
 	eight.resize(8)
 	eight.fill(Vector2(0.3, 0.3))
@@ -224,8 +227,72 @@ func _test_connectors() -> void:
 	var result: Array = [["Result", XREBlueprintGraph.VALUE, ""]]
 	_check(is_equal_approx(XREBlueprintRiser.size_of(make, many, result, s.DIE_AND_SENSOR, true).x, XRERiserEnds.GROWN)
 			and is_equal_approx(XREBlueprintRiser.size_of(make, many, result, s.DIE_AND_SENSOR).x, XREBlueprintRiser.SENSOR), "a sensor with six inputs grows to 62 mm for connectors only")
+	_test_connector_places(doc, id)
 	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
 	_check(_pin(_card(id), true, 0).mode != XREBlueprintRiser.Mode.CONNECTOR, "Belts: the pins back on the collars")
+
+
+## Where connectors stand (D-186): a free one pulls towards its wire's far end (Belt ports Draw.io, not
+## Fixed); one taken by a ray is pinned where it is dragged, in one step, and freed again.
+func _test_connector_places(doc: XREBlueprintDocument, id: int) -> void:
+	var s := XREFeatureSettings
+	XREBlueprintGraph.set_space_value(doc.graph.find_node(id), XREBlueprintGraph.RISER_SPACE, "ends", {})
+	var edge: Dictionary = doc.graph.edges[0]
+	var port := int(edge["from_port"])
+	for mode: StringName in [s.DRAW_IO, s.FIXED]:
+		_modes(mode, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS)
+		var from := _card(int(edge["from"]))
+		var to := _card(int(edge["to"]))
+		var spot := _canvas.pin_spot(from.id, port, false)
+		_canvas.preview_move(to.id, from.node.position + from.node.basis.x * 0.5)
+		var pulled := _canvas.pin_spot(from.id, port, false)
+		if mode == s.DRAW_IO:
+			# Both outputs are pulled to that place of the rim: one stands on it, the other inward of it.
+			var other := _canvas.pin_spot(from.id, 1 - port, false)
+			_check(pulled.x > spot.x and absf(maxf(pulled.x, other.x) - from.riser.end_limit) < 0.0001 and absf(pulled.x - other.x) >= XRERiserEnds.MIN_APART - 0.001,
+					"Draw.io: free connectors pull to the rim towards their neighbours, apart from each other: %s from %s, the other %s" % [pulled, spot, other])
+		else:
+			_check(pulled.is_equal_approx(spot) and not _canvas.can_pin(from.id, port, false), "Fixed: connectors stay in their places and take no pin")
+		_canvas.rebuild(doc.graph)
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS)
+	var card := _card(id)
+	_check(_canvas.can_pin(id, 0, true) and _canvas.is_connector(id, 0, true), "a connector can be pinned")
+	# From above, where the ray meets the end; level, with the hand.
+	var frame := _canvas.global_transform * card.node.transform
+	var over := frame * Vector3(0.012, card.riser.top + 0.4, -0.008)
+	var down := -frame.basis.y.normalized()
+	var reach := _canvas.end_reach(id, true, over, down)
+	var met := _canvas.end_point(id, true, over, down, reach)
+	_check(reach < 0.0 and met.distance_to(Vector2(0.012, -0.008)) < 0.0005, "a steep ray moves a connector where it meets the end: %s" % met)
+	var level := frame * Vector3(0.0, card.riser.top + 0.01, 0.5)
+	var ahead := -frame.basis.z.normalized()
+	reach = _canvas.end_reach(id, true, level, ahead)
+	var start := _canvas.end_point(id, true, level, ahead, reach)
+	var shifted := _canvas.end_point(id, true, level + frame.basis.x.normalized() * 0.01 - frame.basis.z.normalized() * 0.006, ahead, reach)
+	_check(reach > 0.4 and (shifted - start).distance_to(Vector2(0.01, -0.006)) < 0.0005, "a level ray moves it with the hand, aside and ahead: %s" % (shifted - start))
+	var other := _canvas.pin_spot(id, 1, true)
+	_canvas.preview_spot(id, 0, true, other)
+	_check(_canvas.pin_spot(id, 0, true).is_equal_approx(other) and _canvas.pin_spot(id, 1, true).distance_to(other) >= XRERiserEnds.MIN_APART - 0.001
+			and _canvas.is_pinned(id, 0, true), "dragged onto another, it stays and the free one makes room")
+	_canvas.preview_spot(id, 0, true, Vector2(1.0, 0.003))
+	var held := Vector2(card.riser.end_limit, 0.003)
+	_check(_canvas.pin_spot(id, 0, true).distance_to(held) < 0.0002, "it stays on its end: %s" % _canvas.pin_spot(id, 0, true))
+	var version := doc.history.get_version()
+	_check(_canvas.commit_spot(doc, id, 0, true, Vector2(1.0, 0.003)) and doc.history.get_version() == version + 1, "let go, it is pinned in one step")
+	var key := _pin(card, true, 0).key
+	var ends: Dictionary = XREBlueprintGraph.space_place(doc.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("ends", {})
+	_check(ends.size() == 1 and (ends.get(key, Vector2.ZERO) as Vector2).distance_to(held) < 0.0002, "the block keeps its connector's place: %s" % ends)
+	_canvas.rebuild(doc.graph)
+	var pin := _pin(_card(id), true, 0)
+	_check(pin.pinned and pin.ring.visible and pin.spot.distance_to(held) < 0.0002, "rebuilt, it stays pinned there, with its ring")
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	pin = _pin(_card(id), true, 0)
+	_check(not pin.pinned and not pin.ring.visible and pin.spot.distance_to(held) > 0.002, "undone, it is free again: %s" % pin.spot)
+	doc.redo()
+	_canvas.rebuild(doc.graph)
+	_check(_pin(_card(id), true, 0).pinned, "redone, pinned")
+	_check(_canvas.commit_spot(doc, id, 0, true, XRERiserEnds.FREE) and not (XREBlueprintGraph.space_place(doc.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("ends", {}) as Dictionary).has(key), "freed, its place is gone")
 
 
 ## The tags of [param card] merge into meshes that turn their boards; held, each by itself, and one whose

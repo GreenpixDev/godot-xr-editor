@@ -101,8 +101,11 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 				var along := apart / gap if gap >= 1e-5 else Vector2.RIGHT
 				var need := MIN_APART - gap
 				_part(places, stays, first, second, along * need, lim)
-				# Held by the rim of the end (wires to one neighbour pull two to one place): along it, to the middle.
-				if places[first].distance_to(places[second]) < gap + need * 0.5:
+				# One of two free ones held by the rim of the end still leaves half the way to the other, which goes
+				# inward sweep by sweep, as in the mockup. Where the rim takes it all (the one to move is the one it
+				# holds: wires to one neighbour pull two to one place by a pinned one, or a crowd) they would stay on
+				# top of each other: along the rim then, to the middle.
+				if places[first].distance_to(places[second]) < gap + need * 0.25:
 					var side := along.orthogonal()
 					if side.dot(places[first] + places[second]) > 0.0: side = -side
 					_part(places, stays, first, second, side * need, lim)

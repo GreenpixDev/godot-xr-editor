@@ -703,6 +703,64 @@ func _riser_gestures(id: int) -> void:
 	var pinned := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(card.id), XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary
 	_check(pinned.size() == 1 and _service.blueprint.history.get_version() == version + 1, "slid round its belt and let go, it is pinned, one step: %s" % pinned)
 	while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
+	await _riser_connector_grip(id)
+
+
+## A connector of an end (Riser ports Connectors, D-186): the grip on it from above, the ray moved over
+## the end, let go: it stays there, one step; gripped and let go where it is, it is free again.
+func _riser_connector_grip(id: int) -> void:
+	var canvas := _service.canvas
+	var pointers := _service.get("_pointers") as Array
+	_check(_document.set_feature(XREFeatureSettings.RISER_PORTS, XREFeatureSettings.CONNECTORS, XREDocument.Source.PANEL), "Riser ports switches to Connectors")
+	await _frames(6)
+	# The execution in: no value part stands in it to take the ray first.
+	var pin := _riser_input(id)
+	_check(pin != null and canvas.can_pin(id, pin.index, true), "Delay's execution in is a connector on its end")
+	if pin != null:
+		var version := _service.blueprint.history.get_version()
+		var port := pin.index
+		var frame := _riser_node(id).node.global_basis.orthonormalized()
+		var from := (frame.y + frame.z * 0.3).normalized()
+		var at := pin.shape.global_position
+		var start := canvas.pin_spot(id, port, true)
+		_aim_from(at, from)
+		_right.set_input(&"grip", 1.0)
+		await _frames()
+		var pointer := pointers[0] as XREBlueprints.Pointer
+		_check(pointer.pin_block == id and pointer.pin_port == port and pointer.pin_input, "the grip on a connector takes it")
+		# Across the end, to its middle and past: the end is level, so the ray moves as far over it.
+		var shift := Vector3(-signf(start.x) if not is_zero_approx(start.x) else 1.0, 0.0, 0.0) * 0.02
+		_aim_from(at + frame * shift, from)
+		await _frames()
+		_right.set_input(&"grip", 0.0)
+		await _frames(6)
+		var ends := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("ends", {}) as Dictionary
+		var now := canvas.pin_spot(id, port, true)
+		_check(ends.size() == 1 and _service.blueprint.history.get_version() == version + 1 and canvas.is_pinned(id, port, true),
+				"moved over its end and let go, it is pinned, one step: %s" % ends)
+		var scale := _riser_node(id).node.global_basis.get_scale().x
+		_check(now.distance_to(start + Vector2(shift.x, shift.z) / scale) < 0.003, "it stands as far over the end as the ray moved: %s from %s" % [now, start])
+		pin = _riser_input(id)
+		_aim_from(pin.shape.global_position, from)
+		_right.set_input(&"grip", 1.0)
+		await _frames()
+		_right.set_input(&"grip", 0.0)
+		await _frames(6)
+		ends = XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE).get("ends", {}) as Dictionary
+		_check(ends.is_empty() and _service.blueprint.history.get_version() == version + 2 and not canvas.is_pinned(id, port, true),
+				"gripped and let go where it is, it is free again: %s" % ends)
+		while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
+	_document.set_feature(XREFeatureSettings.RISER_PORTS, XREFeatureSettings.get_default(XREFeatureSettings.RISER_PORTS), XREDocument.Source.PANEL)
+	await _frames(6)
+
+
+## The execution input of the Riser node of block [param id], null when it has none.
+func _riser_input(id: int) -> XREBlueprintRiser.Pin:
+	var card := _riser_node(id)
+	if card == null: return null
+	for candidate: XREBlueprintRiser.Pin in card.riser.pins:
+		if candidate.input and candidate.exec: return candidate
+	return null
 
 
 ## The Riser node of block [param id], null when it has none.

@@ -288,6 +288,11 @@ const ARROW_END_SCALE := 1.5
 const RISER_TOP := 1.70
 const RISER_SPAN := 0.75
 const BELT_STEP := deg_to_rad(1.0)
+## A free connector moves only when its place on the end is this far from where it stands (D-186).
+const END_STEP := 0.001
+## A ray at least this steep to a node's end (the share of its direction along the node's axis, about 20°)
+## moves a connector held on it where it meets the end's level; a flatter one, with the hand.
+const END_STEEP := 0.35
 const PIPE_ARROW := 1.5
 const RISER_DATA_ARROW := 0.6
 const RISER_WIRE_RADIUS := 0.0016
@@ -1466,9 +1471,10 @@ var _reaching := -1
 var _scene_ends: Dictionary[Vector2i, Vector3] = {}
 
 
-## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]): of every node, or of
-## [param only]'s and its neighbours' (a node moved). An execution port goes on its end when its neighbour
-## is more above or below it (the way time runs there) than beside it, or has none; else on its collar.
+## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]), and the connectors on their
+## ends (Riser ports Connectors, [XRERiserEnds]): of every node, or of [param only]'s and its neighbours' (a
+## node moved). An execution port goes on its end when its neighbour is more above or below it (the way time
+## runs there) than beside it, or has none; else on its collar.
 func _lay_belts(only: Card = null) -> void:
 	if not riser(): return
 	if only == null:
@@ -1496,14 +1502,11 @@ func _lay_belt(card: Card) -> void:
 	var pinned: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
 	var belts: Array[Array] = [[], []]
 	for pin: XREBlueprintRiser.Pin in parts.pins:
+		# An end's connectors are laid together, below.
+		if pin.mode == XREBlueprintRiser.Mode.CONNECTOR: continue
 		var pull := Vector3.ZERO
 		for wire: Wire in wires:
-			var far := Vector3.INF
-			if pin.input and wire.to == card and wire.to_port == pin.index:
-				if wire.from != null: far = wire.from.node.position
-				elif _boxes.has_box(wire.variable): far = _boxes.box_point(wire.variable)
-			elif not pin.input and wire.from == card and wire.from_port == pin.index and wire.to != null:
-				far = wire.to.node.position
+			var far := _pin_wire_end(card, pin, wire)
 			if far == Vector3.INF: continue
 			var local := inverse * far
 			if not local.is_zero_approx(): pull += local.normalized()
@@ -1533,17 +1536,79 @@ func _lay_belt(card: Card) -> void:
 			# Within a degree it stays as it is: no merge again for a hair.
 			if absf(angle_difference(pin.angle, angles[index])) > BELT_STEP: pin.angle = angles[index]
 			moved = XREBlueprintRiser.pose(card, parts, pin) or moved
+	if parts.connectors:
+		for input: bool in [true, false]: moved = _lay_end(card, inverse, wires, input) or moved
 	if moved:
 		_pick_version += 1
 		_merge_card(card)
 
 
-## Gives [param card]'s pins the pinned angles [param block] keeps now (an undo may have changed them).
+## Where [param wire] of [param card]'s [param pin] ends away from it (the canvas's space): the other node, or
+## the variable's box it comes from; INF for a wire that is not the pin's, or ends nowhere known.
+func _pin_wire_end(card: Card, pin: XREBlueprintRiser.Pin, wire: Wire) -> Vector3:
+	if pin.input and wire.to == card and wire.to_port == pin.index:
+		if wire.from != null: return wire.from.node.position
+		if _boxes.has_box(wire.variable): return _boxes.box_point(wire.variable)
+	elif not pin.input and wire.from == card and wire.from_port == pin.index and wire.to != null:
+		return wire.to.node.position
+	return Vector3.INF
+
+
+## Lays the connectors of one end of [param card], [param input] its top one, as [XRERiserEnds] places them: a
+## free one towards the middle of the far ends of its wires, a Target's scene object among them
+## ([param inverse] takes the canvas's space to the node's). True if anything changed.
+func _lay_end(card: Card, inverse: Transform3D, wires: Array, input: bool) -> bool:
+	var parts := card.riser
+	var fixed := _belt_mode == XREFeatureSettings.FIXED
+	var side: Array[XREBlueprintRiser.Pin] = []
+	var wanted := PackedVector2Array()
+	var exec := PackedByteArray()
+	var pinned := PackedByteArray()
+	var spots := PackedVector2Array()
+	for pin: XREBlueprintRiser.Pin in parts.pins:
+		if pin.input != input or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: continue
+		var sum := Vector3.ZERO
+		var count := 0
+		for wire: Wire in wires:
+			var far := _pin_wire_end(card, pin, wire)
+			if far == Vector3.INF: continue
+			sum += inverse * far
+			count += 1
+		if pin.input and _scene_ends.has(Vector2i(card.id, pin.index)):
+			sum += inverse * _scene_ends[Vector2i(card.id, pin.index)]
+			count += 1
+		# Belt ports Fixed: nothing is pinned.
+		if fixed: pin.pinned = false
+		side.append(pin)
+		wanted.append(Vector2(sum.x, sum.z) / count if count > 0 else XRERiserEnds.FREE)
+		exec.append(1 if pin.exec else 0)
+		pinned.append(1 if pin.pinned else 0)
+		spots.append(pin.spot)
+	if side.is_empty(): return false
+	var places := XRERiserEnds.lay(wanted, exec, pinned, spots, parts.end_limit, fixed)
+	var changed := false
+	for index: int in side.size():
+		var pin := side[index]
+		# Against where it stands: a pin an undo gave another place is one that stands off it.
+		var stands := Vector2(pin.root.position.x, pin.root.position.z)
+		var off := stands.distance_to(places[index]) > (0.00001 if pin.pinned else END_STEP)
+		pin.spot = places[index] if off else stands
+		changed = changed or off or pin.ring.visible != pin.pinned
+	if not changed: return false
+	XRERiserConnectors.lay(card, parts, input)
+	return true
+
+
+## Gives [param card]'s pins the places [param block] keeps pinned now (an undo may have changed them): a
+## belt's angle, or a connector's place on its end.
 func _refresh_pins(card: Card, block: Dictionary) -> void:
-	var pinned := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("pins", {}) as Dictionary
+	var connectors := card.riser.connectors
+	var kept := XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("ends" if connectors else "pins", {}) as Dictionary
 	for pin: XREBlueprintRiser.Pin in card.riser.pins:
-		pin.pinned = pinned.has(pin.key)
-		if pin.pinned: pin.angle = deg_to_rad(float(pinned[pin.key]))
+		pin.pinned = kept.has(pin.key)
+		if not pin.pinned: continue
+		if connectors: pin.spot = kept[pin.key]
+		else: pin.angle = deg_to_rad(float(kept[pin.key]))
 
 
 ## Commits the Riser places of the nodes of [param ids] as one step of the graph's history, as
@@ -1588,10 +1653,90 @@ func _pin_of(id: int, port: int, input: bool) -> XREBlueprintRiser.Pin:
 	return null
 
 
-## Whether the pin of that port may be pinned: a belt's, with Belt ports Draw.io (item 3).
+## Whether the pin of that port may be pinned: a belt's, or a connector on an end (D-186), with Belt ports
+## Draw.io (item 3).
 func can_pin(id: int, port: int, input: bool) -> bool:
 	var pin := _pin_of(id, port, input)
-	return pin != null and pin.mode == XREBlueprintRiser.Mode.BELT and _belt_mode == XREFeatureSettings.DRAW_IO
+	return pin != null and pin.mode in [XREBlueprintRiser.Mode.BELT, XREBlueprintRiser.Mode.CONNECTOR] and _belt_mode == XREFeatureSettings.DRAW_IO
+
+
+## Whether the pin of that port is a connector on an end of its node (Riser ports Connectors): pinned at a
+## place there, not at an angle.
+func is_connector(id: int, port: int, input: bool) -> bool:
+	var pin := _pin_of(id, port, input)
+	return pin != null and pin.mode == XREBlueprintRiser.Mode.CONNECTOR
+
+
+## Where the connector of that port stands on its end: (x, z) in the node's axes from the end's middle;
+## [constant XRERiserEnds.FREE] for none.
+func pin_spot(id: int, port: int, input: bool) -> Vector2:
+	var pin := _pin_of(id, port, input)
+	return pin.spot if pin != null and pin.mode == XREBlueprintRiser.Mode.CONNECTOR else XRERiserEnds.FREE
+
+
+## How a connector of [param input]'s end of node [param id] follows the ray from [param origin] along
+## [param direction] (global) that takes it: negative, where the ray meets the end's level, for a steep one;
+## else with the hand, the point of the ray this far along it, the nearest to the end's middle now.
+func end_reach(id: int, input: bool, origin: Vector3, direction: Vector3) -> float:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return -1.0
+	var frame := global_transform * card.node.transform
+	var middle := frame * Vector3(0, card.riser.top if input else card.riser.bottom, 0)
+	var along := direction.normalized()
+	var rise := along.dot(frame.basis.y.normalized())
+	if absf(rise) >= END_STEEP and (middle - origin).dot(frame.basis.y.normalized()) / rise > 0.0: return -1.0
+	return maxf(0.0, (middle - origin).dot(along))
+
+
+## Where the ray from [param origin] along [param direction] (global) points over the end of [param input]'s
+## side of node [param id], as [method end_reach] chose with [param reach]: (x, z) in the node's axes from the
+## end's middle, not held to the end; [constant XRERiserEnds.FREE] with no such point.
+func end_point(id: int, input: bool, origin: Vector3, direction: Vector3, reach: float) -> Vector2:
+	var card := _find_card(id)
+	if card == null or card.riser == null: return XRERiserEnds.FREE
+	var to_card := (global_transform * card.node.transform).affine_inverse()
+	var point := to_card * (origin + direction.normalized() * maxf(reach, 0.0))
+	if reach < 0.0:
+		var along := to_card.basis * direction
+		if is_zero_approx(along.y): return XRERiserEnds.FREE
+		var level := card.riser.top if input else card.riser.bottom
+		var t := (level - point.y) / along.y
+		if t <= 0.0: return XRERiserEnds.FREE
+		point += along * t
+	return Vector2(point.x, point.z)
+
+
+## Takes the connector of that port to [param spot] on its end, held to the end and pinned there for now: a
+## drag's preview, as [method preview_pin] a belt's pin.
+func preview_spot(id: int, port: int, input: bool, spot: Vector2) -> void:
+	var pin := _pin_of(id, port, input)
+	if pin == null or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: return
+	_pick_version += 1
+	var card := _find_card(id)
+	pin.pinned = true
+	pin.spot = spot.clampf(-card.riser.end_limit, card.riser.end_limit)
+	_loosen(card)
+	# The end laid, the others make room; its tags' meshes move with it, so a held node merges nothing.
+	_lay_belt(card)
+	update_wires()
+
+
+## Commits the connector of that port pinned at [param spot] on its end — or no longer pinned with
+## [constant XRERiserEnds.FREE] — to the block's Riser place, as one step of the graph's history.
+func commit_spot(document: XREBlueprintDocument, id: int, port: int, input: bool, spot: Vector2) -> bool:
+	var pin := _pin_of(id, port, input)
+	if pin == null or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: return false
+	_pick_version += 1
+	var free := spot == XRERiserEnds.FREE
+	var limit := _find_card(id).riser.end_limit
+	var state := document.graph.snapshot()
+	for block: Dictionary in state["nodes"]:
+		if block["id"] != id: continue
+		var ends := (XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("ends", {}) as Dictionary).duplicate()
+		if free: ends.erase(pin.key)
+		else: ends[pin.key] = spot.clampf(-limit, limit).snappedf(0.0001)
+		XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "ends", ends)
+	return document.perform(document.commit.bind("Free Port" if free else "Pin Port", state), &"vr_graph")
 
 
 ## The yaw of card [param id] about the vertical, its own (D-115; a Riser node's).
@@ -7063,6 +7208,11 @@ func update_adapter_wire(link: Wire, id: int, start: Vector3, end: Vector3) -> v
 			var turned: Variant = adapter_end(id) if _pull_to_scene(link, id, pin.index, end) else null
 			if turned is Vector3: start = turned
 			leave = (card.node.basis * card.directions[pin.index]).normalized()
+			# A connector points up from its end: its wire to the object goes off level, towards it (D-186).
+			if pin.mode == XREBlueprintRiser.Mode.CONNECTOR:
+				var toward := card.node.basis.inverse() * (end - start)
+				toward.y = 0.0
+				leave = (card.node.basis * (toward.normalized() if not toward.is_zero_approx() else Vector3.BACK)).normalized()
 	_lay(link, start, leave, end, Vector3.ZERO, _front(card))
 
 

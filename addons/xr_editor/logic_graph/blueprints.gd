@@ -72,6 +72,9 @@ const FAN_SPEED := 8.0
 const CARD_STICK_RATE := PI / 3.0
 ## Riser: how far a pin must be slid along its belt to be pinned there; less, and a pinned one is freed.
 const PIN_SLIDE := deg_to_rad(5.0)
+## Riser ports Connectors: how far on its node's end a connector must be dragged to be pinned there; less,
+## and a pinned one is freed (D-186).
+const PIN_DRAG := 0.007
 ## Riser: copies let go where they started stand this far aside of what they copy, in metres.
 const RISER_ASIDE := 0.3
 ## Node inspect: how far ahead of the hand's aim the node's middle stands, and how long it flies there or back.
@@ -168,6 +171,12 @@ class Pointer:
 	var pin_port := -1
 	var pin_input := false
 	var pin_angle := NAN
+	## A connector dragged over its end instead: where it stood and where the ray pointed as it was taken, how
+	## the ray moves it ([method XREBlueprintCanvas.end_reach]) and where it is taken to (D-186).
+	var pin_start := Vector2.ZERO
+	var pin_from := XRERiserEnds.FREE
+	var pin_reach := -1.0
+	var pin_spot := XRERiserEnds.FREE
 	## Node turn: the hand that holds the node this hand's grip turns as a ball, where the hand was from the
 	## node's middle and the turn then; on the holding hand, the turn its node has now.
 	var turning: Pointer
@@ -2858,7 +2867,8 @@ func set_logic_mode(enabled: bool) -> void:
 
 
 ## Graph space Riser's own gestures (docs/graph_3d_riser.md, item 6), true while one has [param pointer]'s
-## hand: a pin slid along its belt to pin it (let go where it was taken, a pinned one is freed); the node
+## hand: a pin slid along its belt, or a connector dragged over its end, to pin it (let go where it was
+## taken, a pinned one is freed); the node
 ## the other hand holds turned as a ball by this hand's grip (Node turn); a column turned about its axis by
 ## the grip on its pipe.
 func _update_riser_hand(pointer: Pointer) -> bool:
@@ -2866,16 +2876,21 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 	var origin := hand.global_position
 	var direction := -hand.global_basis.z.normalized()
 	if pointer.pin_block >= 0:
+		var connector := canvas.is_connector(pointer.pin_block, pointer.pin_port, pointer.pin_input)
 		if hand.grip_held and hand.get_has_tracking_data():
-			var angle := canvas.belt_angle(pointer.pin_block, pointer.pin_input, origin, direction)
-			var start := canvas.pin_angle(pointer.pin_block, pointer.pin_port, pointer.pin_input)
-			if not is_nan(angle) and not is_inf(angle) and (not is_nan(pointer.pin_angle) or absf(angle_difference(start, angle)) > PIN_SLIDE):
-				pointer.pin_angle = angle
-				canvas.preview_pin(pointer.pin_block, pointer.pin_port, pointer.pin_input, angle)
+			if connector: _drag_connector(pointer, origin, direction)
+			else:
+				var angle := canvas.belt_angle(pointer.pin_block, pointer.pin_input, origin, direction)
+				var start := canvas.pin_angle(pointer.pin_block, pointer.pin_port, pointer.pin_input)
+				if not is_nan(angle) and not is_inf(angle) and (not is_nan(pointer.pin_angle) or absf(angle_difference(start, angle)) > PIN_SLIDE):
+					pointer.pin_angle = angle
+					canvas.preview_pin(pointer.pin_block, pointer.pin_port, pointer.pin_input, angle)
 			hand.show_ray(0.5, true)
 			return true
-		if not is_nan(pointer.pin_angle): canvas.commit_pin(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, pointer.pin_angle)
-		elif canvas.is_pinned(pointer.pin_block, pointer.pin_port, pointer.pin_input): canvas.commit_pin(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, NAN)
+		var moved := pointer.pin_spot != XRERiserEnds.FREE if connector else not is_nan(pointer.pin_angle)
+		if moved or canvas.is_pinned(pointer.pin_block, pointer.pin_port, pointer.pin_input):
+			if connector: canvas.commit_spot(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, pointer.pin_spot)
+			else: canvas.commit_pin(blueprint, pointer.pin_block, pointer.pin_port, pointer.pin_input, pointer.pin_angle)
 		pointer.pin_block = -1
 		hand.unclaim(self)
 		return true
@@ -3022,7 +3037,25 @@ func _start_pin(pointer: Pointer, id: int, port: int, input: bool) -> void:
 	pointer.pin_port = port
 	pointer.pin_input = input
 	pointer.pin_angle = NAN
+	pointer.pin_spot = XRERiserEnds.FREE
+	if canvas.is_connector(id, port, input):
+		var origin := pointer.hand.global_position
+		var direction := -pointer.hand.global_basis.z.normalized()
+		pointer.pin_start = canvas.pin_spot(id, port, input)
+		pointer.pin_reach = canvas.end_reach(id, input, origin, direction)
+		pointer.pin_from = canvas.end_point(id, input, origin, direction, pointer.pin_reach)
 	pointer.hand.claim(self)
+
+
+## Takes the connector [param pointer]'s grip holds as far over its end as the ray from [param origin] along
+## [param direction] has moved since it took it, once that is [constant PIN_DRAG].
+func _drag_connector(pointer: Pointer, origin: Vector3, direction: Vector3) -> void:
+	var point := canvas.end_point(pointer.pin_block, pointer.pin_input, origin, direction, pointer.pin_reach)
+	if point == XRERiserEnds.FREE or pointer.pin_from == XRERiserEnds.FREE: return
+	var moved := point - pointer.pin_from
+	if pointer.pin_spot == XRERiserEnds.FREE and moved.length() <= PIN_DRAG: return
+	pointer.pin_spot = pointer.pin_start + moved
+	canvas.preview_spot(pointer.pin_block, pointer.pin_port, pointer.pin_input, pointer.pin_spot)
 
 
 func _update_pointer(pointer: Pointer, delta: float) -> void:
