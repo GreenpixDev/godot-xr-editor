@@ -44,6 +44,7 @@ func _run() -> void:
 	_test_cards(doc)
 	_test_riser(doc)
 	_test_parts(doc)
+	_test_variable_pins(doc)
 	_test_move(doc)
 	_test_variants(doc)
 	_test_gestures(doc)
@@ -51,6 +52,8 @@ func _run() -> void:
 	_test_copies(doc)
 	_test_back_to_cards(doc)
 	_test_connectors()
+	_test_boxes_aside()
+	_test_loop_sign()
 	_canvas.queue_free()
 	print("test_blueprint_riser: %d of %d checks failed" % [_failures, _checks])
 	quit(1 if _failures > 0 else 0)
@@ -160,10 +163,12 @@ func _test_connectors() -> void:
 				if pin.flag != null: tagged += 1
 				continue
 			if pin.mode != XREBlueprintRiser.Mode.CONNECTOR: ends = false
-			var port := _canvas.port_position(card.id, pin.index, pin.input)
-			var local := card.node.transform.affine_inverse() * port
-			if pin.input != (local.y > parts.top) or not pin.input != (local.y < parts.bottom): ends = false
-			if not _canvas.port_direction(card.id, pin.input, pin.index).is_equal_approx(card.node.basis * (Vector3.UP if pin.input else Vector3.DOWN)): ends = false
+			# The Variable's pin is no port: its socket is checked by _test_variable_pins.
+			if pin.index >= 0:
+				var port := _canvas.port_position(card.id, pin.index, pin.input)
+				var local := card.node.transform.affine_inverse() * port
+				if pin.input != (local.y > parts.top) or not pin.input != (local.y < parts.bottom): ends = false
+				if not _canvas.port_direction(card.id, pin.input, pin.index).is_equal_approx(card.node.basis * (Vector3.UP if pin.input else Vector3.DOWN)): ends = false
 			if maxf(absf(pin.spot.x), absf(pin.spot.y)) > parts.end_limit + 0.0001: inside = false
 			for other: XREBlueprintRiser.Pin in parts.pins:
 				if other != pin and other.mode == pin.mode and other.input == pin.input and other.spot.distance_to(pin.spot) < XRERiserEnds.MIN_APART - 0.001: apart = false
@@ -491,14 +496,7 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 	_check_token_faces("Pucks")
 	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
 	_canvas.rebuild(doc.graph)
-	for card: XREBlueprintCanvas.Card in _cards():
-		for socket: XREBlueprintCanvas.Socket in card.sockets:
-			if card.riser == null or socket.kind != XREBlueprintCanvas.TOKEN: continue
-			_canvas.preview_token(card.id, socket.key, null, "7.5 s")
-			var behind := socket.text.get_meta(&"back") as Label3D
-			_check(socket.text.text == "7.5 s" and behind.text == "7.5 s", "a value turned shows on both sides: %s, %s" % [socket.text.text, behind.text])
-			_canvas.rebuild(doc.graph)
-			return
+	_test_token_turn(doc)
 	var boxes := _canvas.get("_boxes") as XREBlueprintBoxes
 	_check(boxes.box_count() > 0, "the door's variable has its box")
 	if boxes.box_count() == 0: return
@@ -515,6 +513,119 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 		_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.TOKEN, "the ray on the box's lower part from %s takes its value" % side)
 	boxes.intersect_ray(middle + Vector3(0.5, 0.015, 0), Vector3.LEFT, 1.0)
 	_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.BODY, "on its lid, the box itself")
+
+
+## The first token turned shows its value on both its sides.
+func _test_token_turn(doc: XREBlueprintDocument) -> void:
+	for card: XREBlueprintCanvas.Card in _cards():
+		for socket: XREBlueprintCanvas.Socket in card.sockets:
+			if card.riser == null or socket.kind != XREBlueprintCanvas.TOKEN: continue
+			_canvas.preview_token(card.id, socket.key, null, "7.5 s")
+			var behind := socket.text.get_meta(&"back") as Label3D
+			_check(socket.text.text == "7.5 s" and behind.text == "7.5 s", "a value turned shows on both sides: %s, %s" % [socket.text.text, behind.text])
+			_canvas.rebuild(doc.graph)
+			return
+
+
+## The Variable's pin (D-187): a Set and a shown Get wire it to their Variable's box, on Belts and on
+## Connectors; without Boxes there is none.
+func _test_variable_pins(doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	var boxes := _canvas.get("_boxes") as XREBlueprintBoxes
+	for ports: StringName in [s.BELTS, s.CONNECTORS]:
+		_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, ports)
+		_canvas.update_wires()
+		for kind: String in ["set_variable", "get_variable"]:
+			var card := _card(int(_block(doc, kind).get("id", -1)))
+			var pin: XREBlueprintRiser.Pin = card.riser.variable if card != null else null
+			_check(pin != null and card.sockets.has(pin.socket) and pin.socket.kind == XREBlueprintCanvas.VARIABLE, "%s: %s has its Variable's pin" % [ports, kind])
+			if pin == null: continue
+			var links: Array = (_canvas.get("_variable_links") as Array).filter(func(link: XREBlueprintCanvas.Wire) -> bool: return link.from == card)
+			_check(links.size() == 1, "%s: %s has one wire to its box: %d" % [ports, kind, links.size()])
+			if links.size() != 1: continue
+			var wire := links[0] as XREBlueprintCanvas.Wire
+			_check(wire.writes == (kind == "set_variable"), "%s: a Set's wire writes its box, a Get's reads it" % ports)
+			var at := _canvas.socket_position(card.id, XREBlueprintCanvas.VARIABLE)
+			var box := boxes.box_end(wire.variable, at, wire.writes)
+			var last := wire.mesh.get_point(wire.mesh.get_point_count() - 1)
+			_check(wire.mesh.get_point(0).is_equal_approx(at) and last.is_equal_approx(box[0]),
+					"%s: %s's wire runs from its pin to the box: %s %s, the box %s" % [ports, kind, wire.mesh.get_point(0) - at, last, box[0]])
+			var local := card.node.transform.affine_inverse() * at
+			var toward := (card.node.basis * pin.leaves).normalized()
+			if ports == s.CONNECTORS:
+				_check(is_equal_approx(pin.leaves.y, 1.0) and local.y > card.riser.top, "%s: the socket stands over the top end: %s" % [ports, local])
+			else:
+				var way := boxes.box_point(wire.variable) - card.node.position
+				way.y = 0.0
+				_check(absf(pin.leaves.y) < 0.001 and toward.dot(way.normalized()) > 0.5 and Vector2(local.x, local.z).length() > card.riser.half.x,
+						"%s: %s's pin points at its box from the belt: %s towards %s" % [ports, kind, toward, way.normalized()])
+			# A short ray in from outside the node: a long one would meet the box or a node beside first.
+			var radial := card.node.basis * Vector3(local.x, 0, local.z)
+			radial = card.node.basis.z if radial.length() < 0.001 else radial.normalized()
+			_canvas.intersect_ray(_canvas.to_global(at + radial * 0.06), -radial, 0.08)
+			_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.VARIABLE,
+					"%s: the ray on %s's socket takes it: hit %d kind %d" % [ports, kind, _canvas.get_hit_id(), _canvas.get_hit_socket_kind()])
+	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.WINDOW)
+	_canvas.rebuild(doc.graph)
+	_check(set_card_of(doc).riser.variable == null, "Variables Window: no pin for the Variable")
+	_canvas.set_parameter_modes(s.get_default(s.VALUE_INPUT), s.get_default(s.TARGET_INPUT), s.get_default(s.ANIMATION_WAIT), s.get_default(s.VARIABLE_INPUT))
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+
+
+## A box without a place of its own stands 0.2 m from the axis of the column its first user feeds, on the
+## side without sources, clear of the nodes (D-187); with a place, there. The station's switch, never saved.
+func _test_boxes_aside() -> void:
+	var doc := XREBlueprintDocument.new()
+	_check(doc.open_graph("res://demo/station_switch.tres"), "the station's switch opens")
+	_canvas.set_space(XREFeatureSettings.RISER)
+	_canvas.center_graph(doc.graph)
+	_canvas.rebuild(doc.graph)
+	var boxes := _canvas.get("_boxes") as XREBlueprintBoxes
+	var source := _card(int(_block(doc, "operator").get("id", -1)))
+	var column := set_card_of(doc)
+	_check(boxes.box_count() == 1 and source != null and column != null, "the switch has its box, Not and Set Variable")
+	if boxes.box_count() != 1 or source == null or column == null: return
+	var box := boxes.box_point("lit")
+	var aside := box.x - column.node.position.x
+	_check(absf(absf(aside) - XREBlueprintCanvas.RISER_BOX_ASIDE) < 0.001 and absf(box.z - column.node.position.z) < 0.001,
+			"the box stands 0.2 m from the axis of Set Variable's column: %s from %s" % [box, column.node.position])
+	var beside := source.node.position.x - column.node.position.x
+	_check(absf(beside) > 0.05 and signf(aside) == -signf(beside), "on the side without the source: the box %.2f, Not %.2f" % [aside, beside])
+	_check(absf(box.y - source.node.position.y - 0.03) < 0.001, "by the height of its first user: %.3f over Not" % (box.y - source.node.position.y))
+	var covered: Array[String] = []
+	var half := XREBlueprintBoxes.SOLID_SIZE * 0.5
+	for card: XREBlueprintCanvas.Card in _cards():
+		if card.riser == null: continue
+		var way := card.node.position - box
+		if absf(way.x) < half.x + card.riser.half.x and absf(way.z) < half.z + card.riser.half.y \
+				and way.y + card.riser.top > -half.y and way.y + card.riser.bottom < half.y: covered.append(card.riser.name)
+	_check(covered.is_empty(), "it covers no node: %s" % str(covered))
+	var variable: Dictionary = doc.graph.variables[0]
+	XREBlueprintGraph.set_space_value(variable, XREBlueprintGraph.RISER_SPACE, "position", Vector3(0.4, -0.1, 0.05))
+	_canvas.rebuild(doc.graph)
+	_check(boxes.box_point("lit").is_equal_approx(Vector3(0.4, -0.1, 0.05)), "a box with a place of its own stands there: %s" % boxes.box_point("lit"))
+
+
+## For Each wears the sign of its return on its right face, on Belts and on Connectors (D-187).
+func _test_loop_sign() -> void:
+	var s := XREFeatureSettings
+	var doc := XREBlueprintDocument.new()
+	_check(doc.open_graph("res://benchmarks/blueprint_door.tres"), "the door's graph opens for a loop")
+	doc.add_block("for_each", Vector2(900, 500))
+	var id := int((doc.graph.nodes.back() as Dictionary)["id"])
+	_canvas.set_space(s.RISER)
+	for ports: StringName in [s.BELTS, s.CONNECTORS]:
+		_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, ports)
+		var card := _card(id)
+		var signs := card.node.find_children("Return", "MeshInstance3D", true, false)
+		_check(signs.size() == 1, "%s: For Each has the sign of its return: %d" % [ports, signs.size()])
+		if signs.size() != 1: continue
+		var sign_mesh := signs[0] as MeshInstance3D
+		var bounds := sign_mesh.transform * sign_mesh.mesh.get_aabb()
+		_check(bounds.end.x > card.riser.half.x + XREBlueprintRiser.LOOP_RADIUS * 0.8 and bounds.position.x > card.riser.half.x * 0.5
+				and absf(bounds.size.y - 2.0 * (XREBlueprintRiser.LOOP_RADIUS + XREBlueprintRiser.LOOP_TUBE)) < 0.002,
+				"%s: a half ring standing out of the right face: %s, the collar %s" % [ports, bounds, card.riser.half])
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
 
 
 ## Each token of a pin is centred on it, a face of it lying on each side of its body, none off it.
@@ -657,7 +768,7 @@ func _test_gestures(doc: XREBlueprintDocument) -> void:
 	# A belt's pin: slid and pinned, a white ring at its foot; freed again.
 	var port := -1
 	for pin: XREBlueprintRiser.Pin in set_card.riser.pins:
-		if pin.input and pin.mode == XREBlueprintRiser.Mode.BELT: port = pin.index
+		if pin.input and pin.index >= 0 and pin.mode == XREBlueprintRiser.Mode.BELT: port = pin.index
 	_check(port >= 0 and _canvas.can_pin(set_card.id, port, true), "a belt's pin can be pinned")
 	_canvas.preview_pin(set_card.id, port, true, 1.0)
 	_check(_canvas.commit_pin(doc, set_card.id, port, true, 1.0), "pinning commits")

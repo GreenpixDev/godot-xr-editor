@@ -655,13 +655,30 @@ func _shot_riser(head: Vector3) -> void:
 				_look(at + (turn.z * (side[1] as float) * 0.55 + turn.x * 0.75 + Vector3.UP * 0.35).normalized() * 0.16, at)
 				await _frames(4)
 				await _shot("49_riser_token_%d_%s" % [pin.socket.kind, side[0]])
-	# The variables' solid boxes (the mockup's), close.
+	# The variables' solid boxes (the mockup's), close, and each with the nodes wired to it, on Belts and
+	# on Connectors (D-187).
 	var boxes := canvas.get("_boxes") as XREBlueprintBoxes
-	for index: int in mini(boxes.box_count(), 2):
-		var at := canvas.to_global(boxes.box_point(boxes.box_name(index)))
-		_look(at + front.rotated(Vector3.UP, PI * 0.2) * 0.28 + Vector3.UP * 0.08, at)
-		await _frames(4)
-		await _shot("49_riser_box_%d" % index)
+	var chosen := _document.features.get_value(XREFeatureSettings.RISER_PORTS)
+	for ports: StringName in XREFeatureSettings.get_values(XREFeatureSettings.RISER_PORTS):
+		_document.features.set_value(XREFeatureSettings.RISER_PORTS, ports, false)
+		await _frames(8)
+		for index: int in mini(boxes.box_count(), 2):
+			var variable := boxes.box_name(index)
+			var at := canvas.to_global(boxes.box_point(variable))
+			_look(at + front.rotated(Vector3.UP, PI * 0.2) * 0.28 + Vector3.UP * 0.08, at)
+			await _frames(4)
+			await _shot("49_riser_box_%d_%s" % [index, ports])
+			var wired := AABB(at, Vector3.ZERO)
+			for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+				if card.riser != null and card.riser.variable != null and str((_service.blueprint.graph.find_node(card.id).get("params") as Dictionary).get("variable", "")) == variable:
+					wired = wired.expand(card.node.global_position)
+			var middle := wired.get_center()
+			for side: Array in [["a", 0.0], ["b", PI * 0.3]]:
+				_look(middle + front.rotated(Vector3.UP, side[1] as float) * maxf(wired.size.length() * 1.3, 0.55) + Vector3.UP * 0.12, middle)
+				await _frames(4)
+				await _shot("49_riser_box_%d_%s_wired_%s" % [index, ports, side[0]])
+	_document.features.set_value(XREFeatureSettings.RISER_PORTS, chosen, false)
+	await _frames(8)
 	# Each value of Riser's variants (item 8), from the corner 45° and close to a node they change.
 	for key: StringName in [XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT, XREFeatureSettings.BELT_PORTS]:
 		var before := _document.features.get_value(key)
@@ -686,13 +703,23 @@ func _shot_riser(head: Vector3) -> void:
 	for kind: String in ["sequence", "switch"]:
 		_service.blueprint.add_block(kind, Vector2(0, 600))
 	await _frames(10)
-	for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
-		var block := _service.blueprint.graph.find_node(card.id)
-		if not block.get("kind") in ["signal", "branch", "sequence", "switch", "for_each", "for_each_pair", "return", "entry", "value"]: continue
-		var at := card.node.global_position + Vector3.DOWN * 0.03
-		_look(at + front * 0.3 + Vector3.UP * 0.08, at)
-		await _frames(4)
-		await _shot("48_riser_fitting_%s_%d" % [block["kind"], card.id])
+	for ports: StringName in XREFeatureSettings.get_values(XREFeatureSettings.RISER_PORTS):
+		_document.features.set_value(XREFeatureSettings.RISER_PORTS, ports, false)
+		await _frames(8)
+		for card: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+			var block := _service.blueprint.graph.find_node(card.id)
+			if not block.get("kind") in ["signal", "branch", "sequence", "switch", "for_each", "for_each_pair", "return", "entry", "value"]: continue
+			var at := card.node.global_position + Vector3.DOWN * 0.03
+			_look(at + front * 0.3 + Vector3.UP * 0.08, at)
+			await _frames(4)
+			await _shot("48_riser_fitting_%s_%d_%s" % [block["kind"], card.id, ports])
+			# The right face, where For Each wears the sign of its return.
+			if str(block["kind"]).begins_with("for_each"):
+				_look(at + front.rotated(Vector3.UP, PI * 0.28) * 0.3 + Vector3.UP * 0.08, at)
+				await _frames(4)
+				await _shot("48_riser_fitting_%s_%d_%s_right" % [block["kind"], card.id, ports])
+	_document.features.set_value(XREFeatureSettings.RISER_PORTS, chosen, false)
+	await _frames(8)
 	# Entry's disc and Return's cap: in a function's body, which the graphs of the project have no other way.
 	var name := _service.blueprint.create_function(false, "riser_fn")
 	_service.blueprint.add_function_pin(name, true)

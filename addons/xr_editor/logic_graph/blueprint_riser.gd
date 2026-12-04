@@ -47,6 +47,8 @@ const COMB_LEG := 0.02
 const TAP_BACK := 0.03
 ## How far apart outputs on one end stand (Pipe route Ends).
 const END_STEP := 0.028
+## The side of the box about the Variable pin's end the ray takes its socket by, as a card's socket.
+const VARIABLE_REACH := 0.022
 ## A port's name flag; the gap before a value's puck. A token lies along its pin, its face across it (its x
 ## inwards, its front to the pin's right); a plug's height, a card's.
 const FLAG_HEIGHT := 0.016
@@ -71,6 +73,10 @@ const VALUE_COLOR := Color("0d1119")
 const VALUE_TEXT := Color("eef1f6")
 const PIPE_COLOR := Color("eeeeee")
 const METAL := Color("cfd4de")
+## A loop's sign of the way back: a half ring of this radius, its tube as the mockup's by the pipe.
+const LOOP_RADIUS := 0.016
+const LOOP_TUBE := PIPE_RADIUS * 0.8
+const LOOP_COLOR := Color("9aa6bd")
 const TRUE_COLOR := Color("7be5b3")
 const FALSE_COLOR := Color("e8879b")
 ## The prism's upright edges' width.
@@ -105,6 +111,8 @@ class Options:
 	var tags_only := false
 	var long_necks := false
 	var class_icon := Callable()
+	## Variables = Boxes: a Set and a shown Get have their Variable's pin, which its wire to the box leaves.
+	var variables := false
 
 
 ## A port's pin: its node about the node's axis and what is on it.
@@ -124,8 +132,10 @@ class Pin:
 	## The white ring of a pinned pin, at its foot.
 	var ring: MeshInstance3D
 	var input := false
-	## Its index among the node's inputs or outputs.
+	## Its index among the node's inputs or outputs; -1 for the Variable's pin ([member Parts.variable]).
 	var index := 0
+	## The Variable's pin: the way its wire leaves it, in the node's axes.
+	var leaves := Vector3.UP
 	var type := 0
 	var exec := false
 	## Its key in [constant XREBlueprintGraph.VR_SPACES]'s pins: "in:<name>" or "out:<name>".
@@ -149,6 +159,9 @@ class Pin:
 ## What a Riser node is made of beyond the card's own parts.
 class Parts:
 	var pins: Array[Pin] = []
+	## The Variable's pin, among [member pins] but no port of the block: its socket is the card's Variable
+	## socket, as a card's (the mockup's Door); null without one.
+	var variable: Pin
 	## Half the collar's width and depth: where a pin leaves it.
 	var half := Vector2.ZERO
 	## Heights of the belts' middles and of the ends.
@@ -228,7 +241,7 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 		var text := XREBlueprintTokens.text((block.get("params", {}) as Dictionary).get("value"), "value")
 		_add_value_faces(card.node, text, tint, width, band)
 	else:
-		_add_faces(card, parts, block, width, band, tint, options, options.connectors and not inputs.is_empty())
+		_add_faces(card, parts, block, width, band, tint, options, options.connectors and (not inputs.is_empty() or _has_variable(block, options)))
 	_add_fitting(card.node, parts, block, options.connectors and not inputs.is_empty())
 	# The plus and the trash over the node (as over a card), the plus left; shown under the ray. Connectors'
 	# tags over the top end raise them ([method XRERiserConnectors.lay]).
@@ -429,6 +442,9 @@ static func _add_fitting(node: Node3D, parts: Parts, block: Dictionary, crowned:
 			var y := parts.upper * 0.2
 			_pipe(node, Vector3(parts.half.x, y, 0), Vector3(parts.half.x + 0.035, y, 0))
 			_part(node, _mesh(&"knot", PIPE_RADIUS * 1.4), PIPE_COLOR, Vector3(parts.half.x + 0.035, y, 0))
+			# The sign of the way back: a half ring out of the right face, under the arm (the mockup's).
+			var back := _part(node, _mesh(&"return", LOOP_RADIUS), LOOP_COLOR, Vector3(WIDTH * 0.5, -parts.top * 0.25, 0), Basis(Vector3.BACK, -PI * 0.5))
+			back.name = "Return"
 
 
 ## How many execution outputs [param block] has: Sequence's and Switch's outlets.
@@ -562,6 +578,9 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 			if input: card.input_types[index] = pin.type
 			else: card.output_types[index] = pin.type
 			parts.pins.append(pin)
+	if _has_variable(block, options):
+		var pin := _add_variable_pin(card, parts, graph, block, options)
+		if pin.mode == Mode.LEG: legs_in.append(pin.index)
 	if parts.legs and not options.connectors: _place_legs(parts, legs_in, legs_out)
 	# A first lay of each belt, as Belt ports Fixed, and of each end with no wires; the canvas lays them to
 	# the wires next.
@@ -577,6 +596,57 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 		if pin.mode != Mode.CONNECTOR: pose(card, parts, pin)
 	if options.connectors:
 		for side: int in 2: XRERiserConnectors.lay(card, parts, side == 0)
+
+
+static func _has_variable(block: Dictionary, options: Options) -> bool:
+	return options.variables and block.get("kind") in ["get_variable", "set_variable"]
+
+
+## The Variable's pin of a Set or a shown Get, an input's on the upper belt, with Connectors on the top end,
+## and its socket in its variable's colour. Its wire goes to the variable's box: a Set's into the pin on
+## its lid, a Get's from its lower belt (the mockup's Door). It is not pinned by hand.
+static func _add_variable_pin(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlueprintGraph, block: Dictionary, options: Options) -> Pin:
+	var variable := graph.find_variable(str((block.get("params", {}) as Dictionary).get("variable", "")))
+	var pin := Pin.new()
+	pin.input = true
+	pin.index = -1
+	pin.type = XREBlueprintGraph.port_type(XREBlueprintGraph.variable_type(variable)) if not variable.is_empty() else XREBlueprintGraph.VALUE
+	pin.key = "var:variable"
+	if options.connectors: pin.mode = Mode.CONNECTOR
+	elif parts.legs: pin.mode = Mode.LEG
+	pin.root = Node3D.new()
+	pin.root.name = "Pin"
+	pin.root.set_meta(PIN_META, true)
+	card.node.add_child(pin.root)
+	var color := XREBlueprintCanvas.type_color(pin.type)
+	if options.connectors: XRERiserConnectors.add_connector(pin, color, options.shapes, false)
+	else:
+		_add_stem(pin, color, options.shapes)
+		if pin.mode == Mode.BELT:
+			pin.ring = _part(pin.root, _mesh(&"lock", 0.0), Color.WHITE, Vector3.ZERO)
+			pin.ring.name = "Pinned"
+	if not options.connectors: pin.flag = _add_flag(pin.root, "Variable")
+	else: pin.flag = XRERiserConnectors.add_tag(pin.root, "Variable", "", color, true)
+	var socket := XREBlueprintCanvas.Socket.new()
+	socket.kind = XREBlueprintCanvas.VARIABLE
+	socket.key = "variable"
+	socket.type = pin.type
+	socket.port = -1
+	socket.visual = pin.shape
+	socket.base_scale = Vector3.ONE
+	pin.socket = socket
+	card.sockets.append(socket)
+	parts.pins.append(pin)
+	parts.variable = pin
+	return pin
+
+
+## Puts the Variable pin's socket at [param point], where its wire leaves it along [param direction], both
+## in the node's axes.
+static func seat_variable(pin: Pin, point: Vector3, direction: Vector3) -> void:
+	pin.socket.center = point
+	pin.socket.size = Vector3.ONE * VARIABLE_REACH
+	pin.leaves = direction
 
 
 ## A pin's stem and shape: an execution's pipe and flange, else a stem and its type's shape.
@@ -776,6 +846,10 @@ static func pose(card: XREBlueprintCanvas.Card, parts: Parts, pin: Pin) -> bool:
 		pin.ring.transform = Transform3D(along, Vector3(0, 0, start + 0.004))
 	var point := place * Vector3(0, 0, shape_at)
 	var direction := place.basis * Vector3.BACK
+	if pin.index < 0:
+		seat_variable(pin, point, direction)
+		if moved: card.reach_known = false
+		return moved
 	var index := pin.index if pin.input else card.inputs.size() + pin.index
 	if pin.input: card.inputs[pin.index] = point
 	else: card.outputs[pin.index] = point
@@ -902,6 +976,8 @@ static func _mesh(kind: StringName, length: float) -> Mesh:
 			torus.rings = 12
 			torus.ring_segments = 6
 			mesh = torus
+		&"return":
+			mesh = _half_ring(length, LOOP_TUBE)
 		&"octahedron":
 			mesh = _solid([Vector3(r, 0, 0), Vector3(-r, 0, 0), Vector3(0, r, 0), Vector3(0, -r, 0), Vector3(0, 0, r), Vector3(0, 0, -r)],
 					[0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5])
@@ -909,6 +985,38 @@ static func _mesh(kind: StringName, length: float) -> Mesh:
 			var s := r * 1.25 / sqrt(3.0)
 			mesh = _solid([Vector3(s, s, s), Vector3(-s, -s, s), Vector3(-s, s, -s), Vector3(s, -s, -s)], [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2])
 	_meshes[key] = mesh
+	return mesh
+
+
+## The upper half of a ring about Z, [param radius] to its tube's middle, the tube's radius [param tube], its
+## ends open: [TorusMesh] has no arc.
+static func _half_ring(radius: float, tube: float) -> ArrayMesh:
+	const STEPS := 16
+	const SIDES := 8
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for step: int in STEPS:
+		for side: int in SIDES:
+			# The four corners of a quad, round the arc then round the tube.
+			var points: Array[Vector3] = []
+			var faces: Array[Vector3] = []
+			for corner: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+				var turn := PI * (step + corner.x) / STEPS
+				var around := TAU * (side + corner.y) / SIDES
+				var radial := Vector3(cos(turn), sin(turn), 0)
+				var normal := radial * cos(around) + Vector3.BACK * sin(around)
+				points.append(radial * radius + normal * tube)
+				faces.append(normal)
+			# Clockwise seen from outside, as Godot's front faces are.
+			for corner: int in [0, 2, 1, 1, 2, 3]:
+				vertices.append(points[corner])
+				normals.append(faces[corner])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 

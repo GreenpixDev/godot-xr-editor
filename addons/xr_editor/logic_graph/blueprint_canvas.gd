@@ -299,6 +299,8 @@ const RISER_WIRE_RADIUS := 0.0016
 ## A wire's radius in Graph space Cards: [code]RADIUS[/code] of graph_wire.h.
 const WIRE_RADIUS := 0.0022
 const RISER_BOX_ASIDE := 0.2
+## How far over a box another by the same place stands (Graph space Riser).
+const RISER_BOX_STEP := 0.07
 const ELBOW_LEAD := 0.03
 const ELBOW_SIDE := 0.085
 ## Riser: the name under a ray stands this far over the node's top, in metres (the mockup's 5 cm).
@@ -1484,6 +1486,9 @@ func _lay_belts(only: Card = null) -> void:
 				if card == null: continue
 				if not _riser_wires.has(card.id): _riser_wires[card.id] = []
 				(_riser_wires[card.id] as Array).append(wire)
+		for wire: Wire in _variable_links:
+			if not _riser_wires.has(wire.from.id): _riser_wires[wire.from.id] = []
+			(_riser_wires[wire.from.id] as Array).append(wire)
 		for card: Card in _cards: _lay_belt(card)
 		return
 	_lay_belt(only)
@@ -1546,7 +1551,10 @@ func _lay_belt(card: Card) -> void:
 ## Where [param wire] of [param card]'s [param pin] ends away from it (the canvas's space): the other node, or
 ## the variable's box it comes from; INF for a wire that is not the pin's, or ends nowhere known.
 func _pin_wire_end(card: Card, pin: XREBlueprintRiser.Pin, wire: Wire) -> Vector3:
-	if pin.input and wire.to == card and wire.to_port == pin.index:
+	# The Variable's pin has its link to the box alone.
+	if pin.index < 0:
+		if wire.from == card and wire.socket >= 0 and card.sockets[wire.socket] == pin.socket and _boxes.has_box(wire.variable): return _boxes.box_point(wire.variable)
+	elif pin.input and wire.to == card and wire.to_port == pin.index:
 		if wire.from != null: return wire.from.node.position
 		if _boxes.has_box(wire.variable): return _boxes.box_point(wire.variable)
 	elif not pin.input and wire.from == card and wire.from_port == pin.index and wire.to != null:
@@ -1974,7 +1982,7 @@ func reach_pins(id: int, point: Vector3, inputs: bool) -> void:
 	if is_inf(angle): return
 	var moved := false
 	for pin: XREBlueprintRiser.Pin in card.riser.pins:
-		if pin.input != inputs or pin.pinned or pin.mode != XREBlueprintRiser.Mode.BELT: continue
+		if pin.input != inputs or pin.index < 0 or pin.pinned or pin.mode != XREBlueprintRiser.Mode.BELT: continue
 		var wired := false
 		for wire: Wire in _riser_wires.get(card.id, []):
 			if (wire.to == card and wire.to_port == pin.index) if inputs else (wire.from == card and wire.from_port == pin.index): wired = true
@@ -2005,6 +2013,7 @@ func _add_riser_node(card: Card, graph: XREBlueprintGraph, block: Dictionary) ->
 	_riser_options.values = _value_mode != XREFeatureSettings.WINDOW
 	_riser_options.plugs = _value_mode == XREFeatureSettings.PLUGS
 	_riser_options.adapters = XREBlueprintTokens.adapter(_target_mode)
+	_riser_options.variables = _variable_mode == XREFeatureSettings.BOXES
 	_riser_options.class_icon = _class_icon
 	card.riser = XREBlueprintRiser.build(card, graph, block, inputs, outputs, _riser_options)
 	card.normal = card.mesh.material_override
@@ -3221,9 +3230,10 @@ func _box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
 	return places
 
 
-## Graph space Riser: where each variable's box stands — its own place in the space, else beside the first
-## node that reads or sets it, on the side away from where its sources stand, a step higher for each more
-## box there (proposal); boxes of variables nothing uses stand in a row under the columns.
+## Graph space Riser: where each variable's box stands — its own place in the space, else by the column of the
+## first node that reads or sets it: [constant RISER_BOX_ASIDE] from the column's axis, on the side with fewer
+## of its sources, a little over that node, higher than a box already there (D-187; the author, 2026-12-04).
+## Boxes of variables nothing uses stand in a row under the columns.
 func _riser_box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
 	var users: Dictionary[String, int] = {}
 	for edge: Dictionary in graph.edges:
@@ -3236,23 +3246,58 @@ func _riser_box_places(graph: XREBlueprintGraph) -> Dictionary[String, Vector3]:
 		var name := str((block["params"] as Dictionary).get("variable", ""))
 		if not users.has(name): users[name] = int(block["id"])
 	var places: Dictionary[String, Vector3] = {}
-	var stacked: Dictionary[int, int] = {}
-	var row := 0.0
+	var loose: Array[String] = []
 	for variable: Dictionary in graph.variables:
 		var name := str(variable["name"])
 		var own := XREBlueprintGraph.space_place(variable, XREBlueprintGraph.RISER_SPACE)
-		if own.get("position") is Vector3:
-			places[name] = own["position"]
-			continue
+		if own.get("position") is Vector3: places[name] = own["position"]
+		else: loose.append(name)
+	var row := 0.0
+	for name: String in loose:
 		var user := _find_card(users.get(name, -1))
-		if user == null:
+		if user == null or user.riser == null:
 			places[name] = Vector3(row, -0.6, 0.0)
 			row += XREBlueprintBoxes.SPACING
 			continue
-		var count: int = stacked.get(user.id, 0)
-		stacked[user.id] = count + 1
-		places[name] = user.node.position + Vector3(-RISER_BOX_ASIDE, 0.03 + count * 0.07, 0.0)
+		var column := _column_node(graph, user)
+		var axis := column.node.position
+		var place := Vector3(axis.x + _box_side(graph, column) * RISER_BOX_ASIDE, user.node.position.y + 0.03, axis.z)
+		# Over any box already there.
+		var taken := places.values()
+		taken.sort_custom(func(a: Vector3, b: Vector3) -> bool: return a.y < b.y)
+		for other: Vector3 in taken:
+			if Vector2(other.x - place.x, other.z - place.z).length() < XREBlueprintBoxes.SOLID_SIZE.x and absf(other.y - place.y) < RISER_BOX_STEP: place.y = other.y + RISER_BOX_STEP
+		places[name] = place
 	return places
+
+
+## The first node with execution [param card]'s data goes to, through the pure nodes between: the one whose
+## column it stands by. [param card] itself if it has execution or its data reaches none.
+func _column_node(graph: XREBlueprintGraph, card: Card) -> Card:
+	var seen: Array[int] = [card.id]
+	var pending: Array[Card] = [card]
+	while not pending.is_empty():
+		var at: Card = pending.pop_front()
+		if not at.riser.pure: return at
+		for edge: Dictionary in graph.edges:
+			if int(edge["from"]) != at.id or seen.has(int(edge["to"])): continue
+			seen.append(int(edge["to"]))
+			var next := _find_card(int(edge["to"]))
+			if next != null and next.riser != null: pending.append(next)
+	return card
+
+
+## The side of [param column]'s axis a variable's box goes to: -1 left, 1 right; the one with fewer of the
+## sources that feed the column, left when they are even.
+func _box_side(graph: XREBlueprintGraph, column: Card) -> float:
+	var balance := 0
+	for card: Card in _cards:
+		if card.riser == null or not card.riser.pure: continue
+		var node := _column_node(graph, card)
+		if node == card or Vector2(node.node.position.x - column.node.position.x, node.node.position.z - column.node.position.z).length() > COLUMN_SNAP: continue
+		var aside := card.node.position.x - column.node.position.x
+		if absf(aside) > COLUMN_SNAP: balance += 1 if aside > 0.0 else -1
+	return 1.0 if balance < 0 else -1.0
 
 
 ## The graph XY at the canvas's origin the boxes of the variables stand by: the
@@ -6477,12 +6522,19 @@ func _rim_point(card: Card, angle: float) -> Vector2:
 	return best
 
 
+## The way a wire leaves [param card]'s socket of [param kind] (the canvas's space): a card's to its left, a
+## Riser node's Variable along its pin.
+func _socket_leaves(card: Card, kind: int) -> Vector3:
+	if kind == VARIABLE and card.riser != null and card.riser.variable != null: return (card.node.basis * card.riser.variable.leaves).normalized()
+	return -_side(card)
+
+
 ## Lays the wire of [param link]'s Variable socket to its variable's box.
 func _update_variable_link(link: Wire) -> void:
 	# A link's wire leaves its ring, not the socket (D-074).
 	var at := link.from.node.transform * (link.link.end if link.link != null else link.from.sockets[link.socket].center)
 	var end := _boxes.box_end(link.variable, at, link.writes)
-	_lay(link, at, -_side(link.from), end[0], end[1], _front(link.from))
+	_lay(link, at, _socket_leaves(link.from, VARIABLE), end[0], end[1], _front(link.from))
 
 
 ## Lays [param wire] from its output, or its variable's box, to its input.
@@ -6765,7 +6817,7 @@ func show_link(from: Vector3, to: Vector3) -> void:
 func update_socket_wire(link: Wire, id: int, kind: int, end: Vector3) -> void:
 	_pick_version += 1
 	var card := _find_card(id)
-	_lay(link, socket_position(id, kind), -_side(card), end, Vector3.ZERO, _front(card))
+	_lay(link, socket_position(id, kind), _socket_leaves(card, kind), end, Vector3.ZERO, _front(card))
 
 
 ## Lights the cards whose Variable socket is wired to the box of

@@ -771,3 +771,18 @@ py scripts/xr_editor.py --fallback sim --mirror --hide-ui res://benchmarks/play_
 
 Снимки без шлема: `XRE_SHOT_ONLY=connectors` в команде выше → `build/shots/6*_connectors*.png`.
 
+### Ручная проверка ящика и знака For Each (D-187)
+
+Запуск: `py scripts/xr_editor.py --fallback sim --mirror --hide-ui res://demo/blueprint_room.tscn`; клавиши окна — как выше. Graph space = Riser, Variables = Boxes.
+
+1. Открыть граф Station1. Ожидается: ящик `lit` сбоку от столбца, со стороны, где нет Not, и не закрывает узлы; у Set Lit штырь «Variable», провод от него входит стрелкой в верхний штырь ящика; к Not и Condition провода идут из нижнего пояса ящика.
+2. Обойти столбец. Ожидается: ящик нигде не накрывает узлы; провод от ящика к Not идёт через зазор столбца — мешает ли это.
+3. Trigger по гнезду «Variable» у Set Lit, затем trigger по ящику `lit`. Ожидается: за рукой тянется провод, после второго trigger он снова на ящике.
+4. Взять ящик grip'ом, перенести, отпустить; Undo. Ожидается: ящик остаётся где отпущен, провода за ним; Undo возвращает.
+5. Riser ports = Connectors, повторить шаги 1 и 3. Ожидается: «Variable» — разъём на верхнем торце Set Lit с биркой; читается ли бирка под узлом выше.
+6. Открыть граф Station3, посмотреть For Each справа (Riser ports = Belts, затем Connectors). Ожидается: серое полукольцо на правой грани под плечом Loop Body.
+
+Прислать снимки (F12) шагов 1, 5 и 6, ответы на вопросы шагов 2 и 5 и лог `logs/editor_*.log`.
+
+Снимки без шлема: `XRE_SHOT_ONLY=riser XRE_SHOT_SCENE=res://demo/blueprint_room.tscn XRE_SHOT_HOST=Station1` (или `Station3`), стартовая сцена — та же комната → `build/shots/48_*`, `49_riser_box_*`.
+

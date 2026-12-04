@@ -262,6 +262,10 @@ static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, i
 		var point := IN_POINT if input else OUT_POINT
 		if pin.exec: point = EXEC_POINT
 		var at := place.origin + Vector3(0, out * point, 0)
+		# The Variable's pin is no port: its socket takes its place.
+		if pin.index < 0:
+			XREBlueprintRiser.seat_variable(pin, at, Vector3(0, out, 0))
+			continue
 		if input: card.inputs[pin.index] = at
 		else: card.outputs[pin.index] = at
 		card.directions[pin.index if input else card.inputs.size() + pin.index] = Vector3(0, out, 0)
@@ -299,7 +303,7 @@ static func _lay_tag(tag: Node3D, from: float, height: float) -> bool:
 ## The bounds of the pin's socket in the node's space, its connector at [param at]; where an adapter's wire
 ## to its object leaves.
 static func _lay_socket(pin: XREBlueprintRiser.Pin, at: Vector3) -> void:
-	if pin.socket == null: return
+	if pin.socket == null or pin.index < 0: return
 	var out := 1.0 if pin.input else -1.0
 	var leaves := at + Vector3(0, out * IN_POINT, 0)
 	if pin.cube != null:
