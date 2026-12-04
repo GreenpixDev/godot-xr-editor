@@ -1565,25 +1565,27 @@ func _lay_end(card: Card, inverse: Transform3D, wires: Array, input: bool) -> bo
 	var exec := PackedByteArray()
 	var pinned := PackedByteArray()
 	var spots := PackedVector2Array()
-	for pin: XREBlueprintRiser.Pin in parts.pins:
-		if pin.input != input or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: continue
-		var sum := Vector3.ZERO
-		var count := 0
-		for wire: Wire in wires:
-			var far := _pin_wire_end(card, pin, wire)
-			if far == Vector3.INF: continue
-			sum += inverse * far
-			count += 1
-		if pin.input and _scene_ends.has(Vector2i(card.id, pin.index)):
-			sum += inverse * _scene_ends[Vector2i(card.id, pin.index)]
-			count += 1
-		# Belt ports Fixed: nothing is pinned.
-		if fixed: pin.pinned = false
-		side.append(pin)
-		wanted.append(Vector2(sum.x, sum.z) / count if count > 0 else XRERiserEnds.FREE)
-		exec.append(1 if pin.exec else 0)
-		pinned.append(1 if pin.pinned else 0)
-		spots.append(pin.spot)
+	# The execution first, as the mockup lists an end: of two pulled to one place it goes inward.
+	for execution: bool in [true, false]:
+		for pin: XREBlueprintRiser.Pin in parts.pins:
+			if pin.exec != execution or pin.input != input or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: continue
+			var sum := Vector3.ZERO
+			var count := 0
+			for wire: Wire in wires:
+				var far := _pin_wire_end(card, pin, wire)
+				if far == Vector3.INF: continue
+				sum += inverse * far
+				count += 1
+			if pin.input and _scene_ends.has(Vector2i(card.id, pin.index)):
+				sum += inverse * _scene_ends[Vector2i(card.id, pin.index)]
+				count += 1
+			# Belt ports Fixed: nothing is pinned.
+			if fixed: pin.pinned = false
+			side.append(pin)
+			wanted.append(Vector2(sum.x, sum.z) / count if count > 0 else XRERiserEnds.FREE)
+			exec.append(1 if pin.exec else 0)
+			pinned.append(1 if pin.pinned else 0)
+			spots.append(pin.spot)
 	if side.is_empty(): return false
 	var places := XRERiserEnds.lay(wanted, exec, pinned, spots, parts.end_limit, fixed)
 	var changed := false

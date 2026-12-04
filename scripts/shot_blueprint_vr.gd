@@ -733,6 +733,10 @@ func _shot_connectors(head: Vector3) -> void:
 		_service.blueprint.add_block(kind, Vector2(1400 + 320 * (place % 4), 900 + 260 * (place / 4)))
 		added.append(int(graph.nodes.back()["id"]))
 		place += 1
+	# Four values on one end: two in front of two, which Long necks lifts apart.
+	var array := XREBlueprintGraph.make_node(0, "make_array", Vector2(1400, 1420))
+	(array["params"] as Dictionary).merge({"count": 4, "item_2": 2, "item_3": 3}, true)
+	added.append(_service.blueprint.insert_block(array, Vector2(1400, 1420)))
 	await _frames(10)
 	for variant: Array in [["parts", XREFeatureSettings.PARTS_AND_TAGS, XREFeatureSettings.FLUSH], ["necks", XREFeatureSettings.PARTS_AND_TAGS, XREFeatureSettings.LONG_NECKS],
 			["tags", XREFeatureSettings.TAGS_ONLY, XREFeatureSettings.FLUSH]]:
@@ -763,8 +767,103 @@ func _shot_connectors(head: Vector3) -> void:
 				await _frames(4)
 				await _shot("61_connectors_%s_%s_%s" % [variant[0], kind, view[0]])
 		for card: XREBlueprintCanvas.Card in cards: card.node.visible = true
+	features.set_value(XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_AND_TAGS, false)
+	features.set_value(XREFeatureSettings.PARTS_BEHIND, XREFeatureSettings.FLUSH, false)
+	await _frames(10)
+	await _shot_connector_places(added)
+	await _shot_connector_forms(added)
 	for index: int in keys.size(): features.set_value(keys[index], before[index], false)
 	await _frames(10)
+
+
+## The forms the variants do not show: a node with six values on one end, grown for them; the pure nodes as
+## squares with legs; Entry and Return in a function's body. The settings are the first variant's.
+func _shot_connector_forms(added: Array[int]) -> void:
+	var array := XREBlueprintGraph.make_node(0, "make_array", Vector2(1400, 1700))
+	(array["params"] as Dictionary).merge({"count": 6, "item_2": 2, "item_3": 3, "item_4": 4, "item_5": 5}, true)
+	var grown := _service.blueprint.insert_block(array, Vector2(1400, 1700))
+	await _frames(10)
+	await _shot_alone(grown, "63_connectors_grown")
+	_document.features.set_value(XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.SQUARE_WITH_LEGS, false)
+	await _frames(10)
+	for id: int in [added[0], added[6], added.back()]:
+		await _shot_alone(id, "63_connectors_square_%s" % _service.blueprint.graph.find_node(id).get("kind"))
+	_document.features.set_value(XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.DIE_AND_SENSOR, false)
+	var function := _service.blueprint.create_function(false, "connector_fn")
+	_service.blueprint.add_function_pin(function, true)
+	_service.blueprint.add_function_pin(function, false)
+	_service.open_function(function, Vector3.ZERO, true)
+	await _frames(10)
+	var body: Array[int] = []
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if str(_service.blueprint.graph.find_node(card.id).get("kind")) in ["entry", "return"]: body.append(card.id)
+	for id: int in body:
+		await _shot_alone(id, "63_connectors_%s" % _service.blueprint.graph.find_node(id).get("kind"))
+	_service.open_function("")
+	await _frames(6)
+
+
+## Node [param id] alone, close, from the front and above.
+func _shot_alone(id: int, title: String) -> void:
+	var card := _card_of(id)
+	if card == null:
+		push_error("shot_blueprint_vr: no card for %s" % title)
+		return
+	var cards := _service.canvas.get("_cards") as Array
+	for other: XREBlueprintCanvas.Card in cards: other.node.visible = other == card
+	var at := card.node.global_position + Vector3.UP * 0.015
+	var facing := card.node.global_basis.z.normalized()
+	for view: Array in [["front", 0.0, 0.12], ["above", 0.45, 0.85]]:
+		var turned := facing.rotated(Vector3.UP, view[1] as float)
+		_look(at + (turned * cos(view[2] as float) + Vector3.UP * sin(view[2] as float)) * 0.34, at)
+		await _frames(4)
+		await _shot("%s_%s" % [title, view[0]])
+	for other: XREBlueprintCanvas.Card in cards: other.node.visible = true
+
+
+## Connectors that left their free places: two inputs of the added Set put by hand, with their rings, from
+## above; and the added For Each, two of its outputs wired and those neighbours moved aside, its connectors
+## pulled their way, from below. The moves are previews, drawn again after; the wires are undone by the run.
+func _shot_connector_places(added: Array[int]) -> void:
+	var canvas := _service.canvas
+	var graph := _service.blueprint.graph
+	var set_block := added[1]
+	var each := added[4]
+	var array: int = added.back()
+	canvas.preview_spot(set_block, 0, true, Vector2(-0.032, -0.03))
+	canvas.preview_spot(set_block, 1, true, Vector2(0.032, 0.024))
+	await _close_end(set_block, "62_connectors_pinned", 1.0)
+	canvas.rebuild(graph)
+	await _frames(6)
+	# For Each's outputs: Loop Body, Element, Index, Completed.
+	if not _service.blueprint.connect_blocks(each, 3, set_block, 0) or not _service.blueprint.connect_blocks(each, 2, array, 0):
+		push_error("shot_blueprint_vr: the For Each outputs were not wired")
+		return
+	await _frames(10)
+	var card := _card_of(each)
+	var aside := card.node.position + card.node.basis.x.normalized() * 0.5
+	canvas.preview_move(set_block, aside + Vector3.DOWN * 0.25)
+	canvas.preview_move(array, aside + Vector3.DOWN * 0.45)
+	await _close_end(each, "62_connectors_pulled", -1.0)
+	canvas.rebuild(graph)
+	await _frames(6)
+
+
+## The end of node [param id], its top ([param way] 1) or its bottom one (-1), close and alone, from the
+## front of it and from straight over it.
+func _close_end(id: int, title: String, way: float) -> void:
+	await _frames(6)
+	var cards := _service.canvas.get("_cards") as Array
+	var card := _card_of(id)
+	if card == null: return
+	for other: XREBlueprintCanvas.Card in cards: other.node.visible = other == card
+	var at := card.node.global_transform * Vector3(0.0, card.riser.top if way > 0.0 else card.riser.bottom, 0.0)
+	var facing := card.node.global_basis.z.normalized()
+	for view: Array in [["slant", 0.7], ["over", 1.45]]:
+		_look(at + (facing * cos(view[1] as float) + Vector3.UP * way * sin(view[1] as float)) * 0.26, at)
+		await _frames(4)
+		await _shot("%s_%s" % [title, view[0]])
+	for other: XREBlueprintCanvas.Card in cards: other.node.visible = true
 
 
 func _run() -> void:
