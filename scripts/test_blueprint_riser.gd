@@ -56,6 +56,7 @@ func _run() -> void:
 	_test_connectors()
 	_test_boxes_aside()
 	_test_loop_sign()
+	_test_stretched_as_new()
 	_canvas.queue_free()
 	print("test_blueprint_riser: %d of %d checks failed" % [_failures, _checks])
 	quit(1 if _failures > 0 else 0)
@@ -1046,6 +1047,94 @@ func _test_stretch(doc: XREBlueprintDocument) -> void:
 	_check(_canvas.tip_text().is_empty(), "and the ray off it takes it away")
 	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
 	_canvas.rebuild(doc.graph)
+
+
+## With each kind of ports, every node that stretches: stretched in the hands it is what it is when made anew
+## at that height, and a hold cancelled or the stretch undone puts every part back.
+func _test_stretched_as_new() -> void:
+	var s := XREFeatureSettings
+	var doc := XREBlueprintDocument.new()
+	_check(doc.open_graph("res://benchmarks/blueprint_door.tres"), "the door's graph opens to stretch")
+	var at := Vector2(900, 500)
+	for kind: String in ["sequence", "switch", "for_each", "signal", "branch", "get_property", "set_property", "entry", "return"]:
+		doc.insert_block(XREBlueprintGraph.make_node(0, kind, at), at)
+		at.x += 320.0
+	_canvas.set_space(s.RISER)
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
+	for variant: Array in [["belts", s.BELTS, s.PARTS_AND_TAGS, s.FLUSH], ["parts", s.CONNECTORS, s.PARTS_AND_TAGS, s.FLUSH],
+			["long necks", s.CONNECTORS, s.PARTS_AND_TAGS, s.LONG_NECKS], ["tags", s.CONNECTORS, s.TAGS_ONLY, s.FLUSH]]:
+		_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, variant[1] as StringName, variant[2] as StringName, variant[3] as StringName)
+		var tried := PackedStringArray()
+		var wrong := PackedStringArray()
+		for block: Dictionary in doc.graph.nodes.duplicate():
+			var id := int(block["id"])
+			if _card(id) == null or not _canvas.can_stretch(id): continue
+			var kind := str(block["kind"])
+			tried.append(kind)
+			var card := _card(id)
+			var home := card.node.transform
+			var standard := _part_boxes(card)
+			_canvas.preview_stretch(id, 0.06, card.node.global_position)
+			var carried := _part_boxes(card)
+			_canvas.preview_transform(id, home)
+			_note(wrong, kind, "cancelled", _missing(standard, _part_boxes(card)))
+			_canvas.preview_stretch(id, 0.06, card.node.global_position)
+			# Where it is: a node let go by a column would snap to its axis (item 6).
+			_canvas.commit_column(doc, [id])
+			_canvas.end_stretch()
+			_canvas.sync_placement(doc.graph)
+			doc.undo()
+			_canvas.sync_placement(doc.graph)
+			_note(wrong, kind, "undone", _missing(standard, _part_boxes(_card(id))))
+			doc.redo()
+			_canvas.rebuild(doc.graph)
+			_note(wrong, kind, "made anew", _missing(_part_boxes(_card(id)), carried))
+			doc.undo()
+			_canvas.rebuild(doc.graph)
+		_check(tried.size() >= 5 and wrong.is_empty(), "%s: %s stretch whole; not: %s" % [variant[0], ", ".join(tried), "; ".join(wrong)])
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+
+
+## Adds to [param wrong] what of a [param kind] node is [param missing] when [param state].
+func _note(wrong: PackedStringArray, kind: String, state: String, missing: PackedStringArray) -> void:
+	if not missing.is_empty(): wrong.append("%s %s: %s" % [kind, state, ", ".join(missing.slice(0, 3))])
+
+
+## The boxes of a card's own parts in its node's space, merges left out, with their classes and names.
+func _part_boxes(card: XREBlueprintCanvas.Card) -> Array[Array]:
+	var into: Array[Array] = []
+	var back := card.node.global_transform.affine_inverse()
+	for child: Node in card.node.find_children("*", "VisualInstance3D", true, false):
+		if child.has_meta(XRECardMerge.MERGED): continue
+		var part := child as VisualInstance3D
+		var text := (part as Label3D).text if part is Label3D else ""
+		into.append([(back * part.global_transform) * part.get_aabb(), "%s '%s' of %s" % [part.get_class(), text if not text.is_empty() else str(part.name), part.get_parent().name]])
+	return into
+
+
+## What of [param expected] has no box within half a millimetre among [param among].
+func _missing(expected: Array[Array], among: Array[Array]) -> PackedStringArray:
+	var left := among.duplicate()
+	var missing := PackedStringArray()
+	for entry: Array in expected:
+		var box := entry[0] as AABB
+		var found := -1
+		for index: int in left.size():
+			var other := (left[index] as Array)[0] as AABB
+			if other.position.distance_to(box.position) < 0.0005 and other.end.distance_to(box.end) < 0.0005:
+				found = index
+				break
+		if found >= 0:
+			left.remove_at(found)
+			continue
+		# The nearest of its size, to say how far off it stands.
+		var near := Vector3.INF
+		for other: Array in left:
+			var at := (other[0] as AABB).get_center()
+			if (other[0] as AABB).size.distance_to(box.size) < 0.0005 and at.distance_to(box.get_center()) < near.distance_to(box.get_center()): near = at
+		missing.append("%s at %s size %s, nearest %s" % [entry[1], box.get_center(), box.size, near])
+	if missing.is_empty() and not left.is_empty(): missing.append("%d parts more than made anew" % left.size())
+	return missing
 
 
 ## Back to Cards: the cards where they were.

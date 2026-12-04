@@ -797,8 +797,32 @@ func _shot_stretch(head: Vector3) -> void:
 			print("shot_blueprint_vr: Name tip %s says '%s', side %d" % [value, canvas.tip_text(), canvas.tip_side()])
 			await _shot("51_tip_%s" % value)
 			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		features.set_value(XREFeatureSettings.NAME_TIP, XREFeatureSettings.AUTO, false)
+		# The ends go with a stretch: the node and a fitted one, on belts, connectors with parts, and tags only.
+		var fitted := _fitted_node()
+		for variant: Array in [["h_belts", XREFeatureSettings.BELTS, XREFeatureSettings.PARTS_AND_TAGS],
+				["i_parts", XREFeatureSettings.CONNECTORS, XREFeatureSettings.PARTS_AND_TAGS], ["j_tags", XREFeatureSettings.CONNECTORS, XREFeatureSettings.TAGS_ONLY]]:
+			features.set_value(XREFeatureSettings.RISER_PORTS, variant[1] as StringName, false)
+			features.set_value(XREFeatureSettings.PORT_VALUE, variant[2] as StringName, false)
+			await _frames(10)
+			for id: int in [chosen, fitted]:
+				if id < 0: continue
+				var at_home := _riser_card(id).node.transform
+				canvas.preview_stretch(id, 0.06, _riser_card(id).node.global_position)
+				print("shot_blueprint_vr: %s stretched '%s'" % [variant[0], _riser_card(id).riser.full])
+				await _shot_node(id, "50_stretch_%s_%d" % [variant[0], id], (front + side * 0.6).normalized(), 0.55)
+				canvas.preview_transform(id, at_home)
+				canvas.end_stretch()
 	for index: int in keys.size(): features.set_value(keys[index], before[index], false)
 	await _frames(4)
+
+
+## A stretchable node of the open graph with pipes of its own (Branch, Sequence, Switch, For Each), -1 for none.
+func _fitted_node() -> int:
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if card.riser == null or not card.riser.stretches: continue
+		if str(_service.blueprint.graph.find_node(card.id).get("kind")) in ["for_each", "for_each_pair", "branch", "sequence", "switch"]: return card.id
+	return -1
 
 
 ## The stretchable Riser node of the open graph with the longest name, -1 for none.

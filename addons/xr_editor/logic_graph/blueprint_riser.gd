@@ -163,6 +163,9 @@ class Pin:
 	## A connector's place on its end, (x, z) from the end's middle; where a fitting's tag stands.
 	var spot := Vector2.ZERO
 	var tag_at := Vector3.ZERO
+	## How far a fitting's outlet and its tag go up for a stretch that moves the node's bottom (x times its
+	## way) and its upper belt (y times that one's).
+	var rides := Vector2.ZERO
 
 
 ## What a Riser node is made of beyond the card's own parts.
@@ -304,6 +307,7 @@ static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: flo
 	var height := parts.standard + stretch
 	var band := height - 2.0 * COLLAR
 	var by := (band - parts.built_band) * 0.5
+	var way := Vector2(-height * 0.5 - parts.bottom, band * 0.5 + COLLAR * 0.5 - parts.upper)
 	parts.stretch = stretch
 	parts.top = height * 0.5
 	parts.bottom = -height * 0.5
@@ -320,6 +324,17 @@ static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: flo
 		parts.moved[index].position.y = from * parts.upper / parts.built_upper if with == 0 else from * parts.top / parts.built_top if with == 2 else from + with * by
 	card.plus_point.y = parts.top + 0.03
 	card.trash_point.y = card.plus_point.y
+	# A fitting's outlets and Break's inlet stay on the pipes moved above.
+	for pin: Pin in parts.pins:
+		if pin.mode != Mode.FITTING: continue
+		var shift := pin.rides.dot(way)
+		pin.place.origin.y += shift
+		pin.tag_at.y += shift
+		pose(card, parts, pin)
+	# Connectors go with their ends, their parts and tags with them, and raise the plus and the trash again.
+	# Laid here: the canvas lays an end only when a place on it changes.
+	if parts.connectors:
+		for side: int in 2: XRERiserConnectors.lay(card, parts, side == 1)
 	if card.trash != null: card.trash.position = card.trash_point
 	for face: Node3D in card.plus_faces: face.position.y = card.plus_point.y
 	if parts.looks != null: parts.looks.resize(band, parts.top)
@@ -844,12 +859,14 @@ static func _place_exec(pin: Pin, parts: Parts, kind: String, name: String, exec
 		pin.mode = Mode.FITTING
 		var side := -1.0 if order == 0 else 1.0
 		pin.place = Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(0, parts.bottom - TEE_DROP, 0))
+		pin.rides = Vector2(1, 0)
 		pin.stem_length = TEE_ARM
 		return
 	if not pin.input and kind in ["sequence", "switch"]:
 		pin.mode = Mode.FITTING
 		var x := (order - (count - 1) * 0.5) * COMB_STEP
 		pin.place = Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x, parts.bottom - TEE_DROP, 0))
+		pin.rides = Vector2(1, 0)
 		pin.stem_length = COMB_LEG
 		return
 	if kind in ["for_each", "for_each_pair"] and (not pin.input and order == 0 or pin.input and name == "Break"):
@@ -857,6 +874,7 @@ static func _place_exec(pin: Pin, parts: Parts, kind: String, name: String, exec
 		# Loop Body hangs down from the end of its arm; Break goes into the left face.
 		var turn := Basis(Vector3.RIGHT, PI * 0.5) if not pin.input else Basis(Vector3.UP, -PI * 0.5)
 		pin.place = Transform3D(turn, Vector3(parts.half.x + 0.035, parts.upper * 0.2, 0) if not pin.input else Vector3(-parts.half.x, 0.0, 0))
+		pin.rides = Vector2(0, 0.2) if not pin.input else Vector2.ZERO
 		pin.stem_length = 0.03 if not pin.input else LEG
 		return
 	pin.mode = Mode.END
