@@ -26,6 +26,8 @@ var _saved_rays := XREFeatureSettings.EACH_CALL
 var _saved_drawing := XREFeatureSettings.PER_NODE
 ## The same for the parameter settings (D-052), which a headset session leaves as it set them.
 var _saved_parameters: Dictionary[StringName, StringName] = {}
+## The same for Graph space and the Riser settings, which the checks start from their defaults.
+var _saved_riser: Dictionary[StringName, StringName] = {}
 ## The editor's settings file, kept aside while the checks run.
 var _saved_path := ""
 const PARAMETER_SETTINGS: Array[StringName] = [XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.TARGET_INPUT, XREFeatureSettings.ANIMATION_WAIT,
@@ -151,6 +153,9 @@ func _run() -> void:
 	for key: StringName in PARAMETER_SETTINGS:
 		_saved_parameters[key] = _document.features.get_value(key)
 		_document.features.set_value(key, BASELINE[key])
+	for key: StringName in XREFeatureSettings.get_keys(XREFeatureSettings.Category.EDITOR, &"riser"):
+		_saved_riser[key] = _document.features.get_value(key)
+		_document.features.set_value(key, XREFeatureSettings.get_default(key))
 	# Ray picking Per frame (D-169) all through: every kept answer the service gets is asked again and compared.
 	_saved_rays = _document.features.get_value(XREFeatureSettings.RAY_PICKING)
 	_document.features.set_value(XREFeatureSettings.RAY_PICKING, XREFeatureSettings.PER_FRAME)
@@ -487,6 +492,7 @@ func _run() -> void:
 	_document.features.set_value(XREFeatureSettings.PORT_DISPLAY, _saved_ports)
 	_document.features.set_value(XREFeatureSettings.WINDOW_SHAPE, _saved_shape)
 	for key: StringName in PARAMETER_SETTINGS: _document.features.set_value(key, _saved_parameters[key])
+	for key: StringName in _saved_riser: _document.features.set_value(key, _saved_riser[key])
 	_document.features.set_value(XREFeatureSettings.RAY_PICKING, _saved_rays)
 	_document.features.set_value(XREFeatureSettings.GRAPH_DRAWING, _saved_drawing)
 	_document.features.path = _saved_path

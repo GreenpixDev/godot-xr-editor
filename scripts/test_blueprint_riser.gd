@@ -32,6 +32,7 @@ func _card(id: int) -> XREBlueprintCanvas.Card:
 func _run() -> void:
 	_test_setting()
 	_test_belts()
+	_test_ends()
 	_test_spaces_field()
 	var doc := XREBlueprintDocument.new()
 	_check(doc.open_graph("res://benchmarks/blueprint_door.tres"), "the door's graph opens")
@@ -92,8 +93,75 @@ func _test_belts() -> void:
 			and is_equal_approx(XRERiserBelts.surface(Vector2(0.05, 0.05), PI * 0.25), 0.05 * sqrt(2.0)), "a pin leaves the collar's square at its surface")
 
 
+## Riser ports (D-186): its values, what each needs, and where the connectors of one end stand
+## (XRERiserEnds, the mockup's rule).
+func _test_ends() -> void:
+	var s := XREFeatureSettings
+	_check(s.get_values(s.RISER_PORTS) == [s.BELTS, s.CONNECTORS] and s.get_default(s.RISER_PORTS) == s.BELTS, "Riser ports: Belts, the default, or Connectors")
+	_check(s.get_values(s.PORT_VALUE) == [s.PARTS_AND_TAGS, s.TAGS_ONLY] and s.get_values(s.PARTS_BEHIND) == [s.FLUSH, s.LONG_NECKS], "Port value and Parts behind")
+	var needs := s.DEFINITIONS[s.PARTS_BEHIND]["requires"] as Dictionary
+	_check(needs.get(s.RISER_PORTS) == [s.CONNECTORS] and needs.get(s.PORT_VALUE) == [s.PARTS_AND_TAGS], "Parts behind acts with Connectors and their parts")
+	var holds: Array[int] = []
+	for width: float in [XREBlueprintRiser.WIDTH, XREBlueprintRiser.DIE, XREBlueprintRiser.SENSOR, XREBlueprintRiser.SQUARE, XREBlueprintRiser.VALUE_NODE.x, XRERiserEnds.GROWN]:
+		holds.append(XRERiserEnds.capacity(width))
+	_check(holds == [16, 5, 5, 5, 1, 9], "an end holds as many connectors as the mockup's table: %s" % str(holds))
+	var lim := XRERiserEnds.limit(XREBlueprintRiser.WIDTH)
+	var free := XRERiserEnds.FREE
+	var alone := XRERiserEnds.lay(PackedVector2Array([free]), PackedByteArray([0]), PackedByteArray([0]), PackedVector2Array([Vector2.ZERO]), lim)
+	_check(alone[0] == Vector2.ZERO, "one connector without a wire takes the middle")
+	var three := _ends([free, free, free], [1, 0, 0], lim)
+	_check(three[0] == Vector2.ZERO and three[1].is_equal_approx(Vector2(-0.027, 0.027)) and three[2].is_equal_approx(Vector2(0.027, 0.027)),
+			"the execution in the middle, the others on the corners: %s" % str(three))
+	var aside := _ends([Vector2(0.3, 0.0)], [0], lim)
+	_check(aside[0].is_equal_approx(Vector2(lim, 0)), "a wired one pulls to the rim towards a far neighbour: %s" % aside[0])
+	var halfway := _ends([Vector2(0.0, 0.08)], [0], lim)
+	_check(halfway[0].is_equal_approx(Vector2(0, lim * 0.5)), "a nearer neighbour pulls it less: %s" % halfway[0])
+	var under := _ends([Vector2(0.01, 0.0)], [1], lim)
+	_check(under[0] == Vector2.ZERO, "an execution wired from right above or below stays in the middle")
+	var held := XRERiserEnds.lay(PackedVector2Array([free, Vector2(0.3, 0.0)]), PackedByteArray([0, 0]), PackedByteArray([1, 0]),
+			PackedVector2Array([Vector2(lim, 0), Vector2.ZERO]), lim)
+	_check(held[0].is_equal_approx(Vector2(lim, 0)) and held[1].distance_to(held[0]) >= XRERiserEnds.MIN_APART - 0.0002,
+			"a pinned connector stays, the one pulled there moves off it: %s" % str(held))
+	var eight: Array = []
+	eight.resize(8)
+	eight.fill(Vector2(0.3, 0.3))
+	var crowd := _ends(eight, [0, 0, 0, 0, 0, 0, 0, 0], lim)
+	_check(_least_apart(crowd) >= XRERiserEnds.MIN_APART - 0.001 and _within(crowd, lim), "eight pulled one way part to 23.5 mm and stay on the end: %.1f mm" % (_least_apart(crowd) * 1000.0))
+	var five := _ends([free, free, free, free, free], [0, 0, 0, 0, 0], XRERiserEnds.limit(XREBlueprintRiser.DIE))
+	_check(_least_apart(five) >= XRERiserEnds.MIN_APART - 0.0002, "a die's end holds five: %.1f mm" % (_least_apart(five) * 1000.0))
+	var still := XRERiserEnds.lay(PackedVector2Array([Vector2(0.3, 0), Vector2(0.3, 0)]), PackedByteArray([0, 0]), PackedByteArray([1, 0]),
+			PackedVector2Array([Vector2(-0.03, -0.03), Vector2.ZERO]), lim, true)
+	_check(still[0].is_equal_approx(Vector2(-0.027, 0.027)) and still[1].is_equal_approx(Vector2(0.027, 0.027)), "Belt ports Fixed: free places in order, nothing pulls or pins: %s" % str(still))
+
+
+## Connectors without pinned places, pulled towards [param wanted].
+func _ends(wanted: Array, exec: Array, lim: float) -> PackedVector2Array:
+	var pinned := PackedByteArray()
+	pinned.resize(wanted.size())
+	var spots := PackedVector2Array()
+	spots.resize(wanted.size())
+	return XRERiserEnds.lay(PackedVector2Array(wanted), PackedByteArray(exec), pinned, spots, lim)
+
+
+func _least_apart(places: PackedVector2Array) -> float:
+	var least := INF
+	for first: int in places.size():
+		for second: int in range(first + 1, places.size()): least = minf(least, places[first].distance_to(places[second]))
+	return least
+
+
+func _within(places: PackedVector2Array, lim: float) -> bool:
+	for place: Vector2 in places:
+		if absf(place.x) > lim + 1e-6 or absf(place.y) > lim + 1e-6: return false
+	return true
+
+
 ## The places of the other spaces: checked, left out of the structure.
 func _test_spaces_field() -> void:
+	_check(XREBlueprintGraph.valid_spaces({"riser": {"ends": {"in:A": Vector2(0.01, -0.02)}}}), "a connector's place on an end is valid")
+	_check(not XREBlueprintGraph.valid_spaces({"riser": {"ends": {"in:A": [0.01, -0.02]}}}), "a place as an array is refused")
+	_check(not XREBlueprintGraph.valid_spaces({"riser": {"ends": {"in:A": Vector2(INF, 0)}}}), "a place off every end is refused")
+	_check(not XREBlueprintGraph.valid_spaces({"riser": {"ends": []}}), "the places on ends are a dictionary")
 	_check(XREBlueprintGraph.valid_spaces({"riser": {"position": Vector3.ONE, "yaw": 0.5, "pins": {"in:A": 90.0}}}), "a full place is valid")
 	_check(not XREBlueprintGraph.valid_spaces({"riser": {"position": Vector2.ONE}}), "a place in 2D is refused")
 	_check(not XREBlueprintGraph.valid_spaces({"riser": {"pins": {"in:A": "left"}}}), "a pin's angle is a number")

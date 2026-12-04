@@ -1584,7 +1584,8 @@ func _validate_call(block: Dictionary) -> PackedStringArray:
 ## Bends of a connection (D-081): finite points, at most [constant MAX_BENDS].
 ## Whether [param spaces] is a [constant VR_SPACES] entry: a Dictionary of spaces by name, each with an
 ## optional finite Vector3 [code]position[/code], a finite number [code]yaw[/code], a finite Quaternion
-## [code]tilt[/code] and [code]pins[/code], a Dictionary of port keys to finite angles.
+## [code]tilt[/code], [code]pins[/code], a Dictionary of port keys to finite angles, and [code]ends[/code],
+## a Dictionary of port keys to finite Vector2 places on a node's end (D-186).
 static func valid_spaces(spaces: Variant) -> bool:
 	if not spaces is Dictionary: return false
 	for space: Variant in spaces as Dictionary:
@@ -1599,6 +1600,11 @@ static func valid_spaces(spaces: Variant) -> bool:
 			for key: Variant in entry["pins"] as Dictionary:
 				var angle: Variant = (entry["pins"] as Dictionary)[key]
 				if not key is String or not typeof(angle) in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(angle)): return false
+		if entry.has("ends"):
+			if not entry["ends"] is Dictionary: return false
+			for key: Variant in entry["ends"] as Dictionary:
+				var spot: Variant = (entry["ends"] as Dictionary)[key]
+				if not key is String or not spot is Vector2 or not (spot as Vector2).is_finite(): return false
 	return true
 
 

@@ -167,6 +167,22 @@ const NODE_TURN := &"node_turn"
 const RETURNS := &"returns"
 const STAYS := &"stays"
 const FREE := &"free"
+## Riser: what a node's ports are (D-186): [constant BELTS], pins round the collars, as before;
+## [constant CONNECTORS], inputs as sockets on the top end, outputs as plugs under the bottom one,
+## anywhere on the end, their names on tags that turn to the eye.
+const RISER_PORTS := &"riser_ports"
+const BELTS := &"belts"
+const CONNECTORS := &"connectors"
+## With [constant CONNECTORS]: a value set on a node — [constant PARTS_AND_TAGS], a card's token or
+## adapter plugged upright into the connector, the name on a tag; [constant TAGS_ONLY], inside the tag.
+const PORT_VALUE := &"port_value"
+const PARTS_AND_TAGS := &"parts_and_tags"
+const TAGS_ONLY := &"tags_only"
+## With [constant PARTS_AND_TAGS]: plugged parts [constant FLUSH], all on short necks; [constant LONG_NECKS],
+## one behind another starts above it.
+const PARTS_BEHIND := &"parts_behind"
+const FLUSH := &"flush"
+const LONG_NECKS := &"long_necks"
 ## Which logic graph nodes turn towards the head ([XREBlueprintCanvas], D-115;
 ## with [constant NODE_VOLUME] it took the place of Node display, D-039):
 ## [constant ON] all of them, as Billboard did; only the shorthands — signs,
@@ -509,6 +525,33 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"labels": ["Cards", "Riser"],
 		"hint": "Cards: flat cards, as before. Riser: solid nodes on white execution pipes, time running down, inputs on the upper belt and outputs on the lower; nothing turns to you. Each keeps its own places.",
 	},
+	RISER_PORTS: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Riser ports",
+		"values": [BELTS, CONNECTORS],
+		"labels": ["Belts", "Connectors"],
+		"hint": "With Riser. Belts: pins round the collars, names on flags. Connectors: inputs are sockets on a node's top, outputs plugs under it, anywhere on the end; names on tags that turn to you.",
+	},
+	PORT_VALUE: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER], RISER_PORTS: [CONNECTORS]},
+		"title": "Port value",
+		"values": [PARTS_AND_TAGS, TAGS_ONLY],
+		"labels": ["Parts and tags", "Tags only"],
+		"hint": "With Connectors. Parts and tags: a value is a card's token plugged upright into its connector, a Target's adapter too; they stand still on the node. Tags only: the value inside the port's name tag.",
+	},
+	PARTS_BEHIND: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER], RISER_PORTS: [CONNECTORS], PORT_VALUE: [PARTS_AND_TAGS]},
+		"title": "Parts behind",
+		"values": [FLUSH, LONG_NECKS],
+		"labels": ["Flush", "Long necks"],
+		"hint": "With Parts and tags. Flush: every part on a short neck; the front ones hide those behind. Long necks: a part behind another starts above it; all seen, the node taller.",
+	},
 	BELT_PORTS: {
 		"category": Category.EDITOR,
 		"group": &"riser",
@@ -516,7 +559,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"title": "Belt ports",
 		"values": [DRAW_IO, FIXED],
 		"labels": ["Draw.io", "Fixed"],
-		"hint": "With Riser. Draw.io: each pin turns towards the other end of its wire until you pin it with the grip along the belt (a white ring); grip on the ring frees it. Fixed: pins in order, 90° apart.",
+		"hint": "With Riser. Draw.io: each pin or connector turns towards the other end of its wire until you pin it with the grip along the belt or over the end (a white ring); grip on the ring frees it. Fixed: in order, none turns.",
 	},
 	PIPE_ROUTE: {
 		"category": Category.EDITOR,
