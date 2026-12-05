@@ -38,12 +38,37 @@ func _bp_end(run: XREBlueprintRun) -> void:
 
 
 func _bp_alive(run: XREBlueprintRun) -> bool:
-	return run != null and run.active and is_inside_tree()
+	return run != null and run.active and is_inside_tree() and (run.parent == null or _bp_alive(run.parent))
+
+
+# A call of the graph's own function: a run of its own, with its arguments, under its caller's.
+func _bp_child(parent: XREBlueprintRun, args: Array, function_name: String, outputs: Array) -> XREBlueprintRun:
+	var depth := parent.depth + 1 if parent != null else 1
+	if depth > 64:
+		_bp_error(parent, parent.block if parent != null else -1, "Calls of %s nest deeper than 64." % function_name)
+		return null
+	var run := XREBlueprintRun.new()
+	run.parent = parent
+	run.depth = depth
+	run.function = function_name
+	run.args = args
+	run.host = self
+	run.returned = outputs.duplicate()
+	if parent != null:
+		run.event_id = parent.event_id
+		run.tweens = parent.tweens
+		run.players = parent.players
+	return run
 
 
 func _bp_error(run: XREBlueprintRun, block_id: int, message: String) -> void:
-	if run != null:
-		run.cancel()
+	# An error in a function stops the event that called it.
+	if run != null and not run.function.is_empty():
+		message = "in %s: %s" % [run.function, message]
+	var current := run
+	while current != null:
+		current.cancel()
+		current = current.parent
 	# An attached error handler can present or record the failure itself.
 	if not blueprint_error.has_connections():
 		push_error("Blueprints block #%d: %s" % [block_id, message])
@@ -65,6 +90,9 @@ func _bp_target(path: String, run: XREBlueprintRun, block_id: int) -> Node:
 
 
 func _bp_accepts(expected: int, actual: int) -> bool:
+	# An engine's packed array is an array of its elements (D-143).
+	if expected == TYPE_ARRAY and actual >= TYPE_PACKED_BYTE_ARRAY and actual <= TYPE_PACKED_VECTOR4_ARRAY:
+		return true
 	return expected == TYPE_NIL or expected == actual or (expected == TYPE_FLOAT and actual == TYPE_INT) or (expected in [TYPE_STRING, TYPE_STRING_NAME] and actual in [TYPE_STRING, TYPE_STRING_NAME])
 
 
@@ -109,6 +137,180 @@ func _bp_result(run: XREBlueprintRun, block_id: int) -> Variant:
 		_bp_error(run, block_id, "The result is read before the block has run.")
 		return null
 	return run.values[block_id]
+
+
+# A Sequence (D-138): Then 0 runs now, the other outputs wait in the run's stack.
+# Coming back into a Sequence whose frame waits starts it over, so a loop through it doesn't grow the stack.
+func _bp_sequence(run: XREBlueprintRun, block_id: int, targets: Array) -> int:
+	for index: int in range(run.stack.size() - 1, -1, -1):
+		if run.stack[index][0] == block_id:
+			run.stack.resize(index)
+			break
+	if run.stack.size() >= 64:
+		_bp_error(run, block_id, "Sequences nest deeper than 64.")
+		return -1
+	run.stack.append([block_id, 1, targets])
+	return targets[0]
+
+
+# The next output of the innermost Sequence once a chain ends, an empty one passed over; -1 when none waits.
+# A loop's frame (D-141) goes on with its next element, then with its Completed.
+func _bp_sequence_next(run: XREBlueprintRun) -> int:
+	while not run.stack.is_empty():
+		var frame: Array = run.stack.back()
+		if frame.size() > 3:
+			frame[1] += 1
+			if frame[1] < (frame[2] as Array).size():
+				return frame[3]
+			run.stack.pop_back()
+			if frame[4] >= 0:
+				return frame[4]
+			continue
+		var targets: Array = frame[2]
+		if frame[1] >= targets.size():
+			run.stack.pop_back()
+			continue
+		var target: int = targets[frame[1]]
+		frame[1] += 1
+		if target >= 0:
+			return target
+	return -1
+
+
+# A For Each (D-141): its body for the first element now, the next once the body's chain ended, then Completed.
+# It goes over a copy, so the body may change the collection; a dictionary's frame keeps it for its values.
+# Coming back into a loop whose frame waits starts it over, as a Sequence does.
+func _bp_loop(run: XREBlueprintRun, block_id: int, items: Array, body: int, completed: int, source: Variant = null) -> int:
+	for index: int in range(run.stack.size() - 1, -1, -1):
+		if run.stack[index][0] == block_id:
+			run.stack.resize(index)
+			break
+	if items.is_empty() or body < 0:
+		return completed
+	if run.stack.size() >= 64:
+		_bp_error(run, block_id, "Loops and Sequences nest deeper than 64.")
+		return -1
+	run.stack.append([block_id, 0, items.duplicate(), body, completed, source])
+	return body
+
+
+# A loop's Break (D-143): its frame and those inside it go; Completed runs next.
+func _bp_loop_break(run: XREBlueprintRun, block_id: int, completed: int) -> int:
+	for index: int in range(run.stack.size() - 1, -1, -1):
+		if run.stack[index][0] == block_id and run.stack[index].size() > 3:
+			run.stack.resize(index)
+			return completed
+	_bp_error(run, block_id, "Break outside its loop.")
+	return -1
+
+
+# An array, or a packed array of the engine as one (D-143).
+func _bp_array(value: Variant) -> Array:
+	return value if value is Array else Array(value)
+
+
+# The scene objects selected for an array (D-143), by their paths from the host; one missing is the block's error.
+func _bp_targets(paths: Array, run: XREBlueprintRun, block_id: int) -> Array[Node]:
+	var nodes: Array[Node] = []
+	for path: Variant in paths:
+		var node := _bp_target(str(path), run, block_id)
+		if node == null:
+			return nodes
+		nodes.append(node)
+	return nodes
+
+
+# What a loop gives now (D-141): an array's element and index, a dictionary's key and value.
+func _bp_each(run: XREBlueprintRun, block_id: int, port: int) -> Variant:
+	for index: int in range(run.stack.size() - 1, -1, -1):
+		var frame: Array = run.stack[index]
+		if frame[0] != block_id or frame.size() <= 3:
+			continue
+		var item: Variant = (frame[2] as Array)[frame[1]]
+		if port == 1:
+			return item
+		if frame[5] is Dictionary:
+			return (frame[5] as Dictionary).get(item)
+		return frame[1]
+	_bp_error(run, block_id, "The loop's element is read outside its body.")
+	return null
+
+
+# Whether [param index] is an index of [param items], one past the last too if [param end]; an error if not.
+func _bp_index(items: Array, index: Variant, end: bool, run: XREBlueprintRun, block_id: int) -> bool:
+	if index is int and int(index) >= 0 and int(index) < items.size() + (1 if end else 0):
+		return true
+	_bp_error(run, block_id, "Index %s is out of 0…%d." % [index, items.size() - (0 if end else 1)])
+	return false
+
+
+func _bp_at(items: Array, index: Variant, run: XREBlueprintRun, block_id: int) -> Variant:
+	return items[int(index)] if _bp_index(items, index, false, run, block_id) else null
+
+
+func _bp_set_at(items: Array, index: Variant, value: Variant, run: XREBlueprintRun, block_id: int) -> void:
+	if _bp_index(items, index, false, run, block_id):
+		items[int(index)] = value
+
+
+func _bp_insert(items: Array, index: Variant, value: Variant, run: XREBlueprintRun, block_id: int) -> void:
+	if _bp_index(items, index, true, run, block_id):
+		items.insert(int(index), value)
+
+
+func _bp_remove_at(items: Array, index: Variant, run: XREBlueprintRun, block_id: int) -> void:
+	if _bp_index(items, index, false, run, block_id):
+		items.remove_at(int(index))
+
+
+func _bp_pick(items: Array, run: XREBlueprintRun, block_id: int) -> Variant:
+	if items.is_empty():
+		_bp_error(run, block_id, "Pick Random from an empty array.")
+		return null
+	return items.pick_random()
+
+
+# A dictionary's value of a key it has; a key it hasn't is the block's error (Get without Default, D-141).
+func _bp_get(items: Dictionary, key: Variant, run: XREBlueprintRun, block_id: int) -> Variant:
+	if not items.has(key):
+		_bp_error(run, block_id, "No key %s." % [key])
+		return null
+	return items[key]
+
+
+# A dictionary's keys and values as arrays of their types.
+func _bp_keys(items: Dictionary) -> Array:
+	return Array(items.keys(), items.get_typed_key_builtin(), items.get_typed_key_class_name(), items.get_typed_key_script())
+
+
+func _bp_values(items: Dictionary) -> Array:
+	return Array(items.values(), items.get_typed_value_builtin(), items.get_typed_value_class_name(), items.get_typed_value_script())
+
+
+# What a Break takes apart (D-139): nothing, a value of another type or an object of another class is its error.
+func _bp_struct(value: Variant, type: int, cls: String, run: XREBlueprintRun, block_id: int) -> Variant:
+	if value == null or (value is Object and not is_instance_valid(value)):
+		_bp_error(run, block_id, "Break has nothing to take apart.")
+		return null
+	if typeof(value) != type:
+		_bp_error(run, block_id, "Expected %s, got %s." % [type_string(type), type_string(typeof(value))])
+		return null
+	if type == TYPE_OBJECT and not cls.is_empty() and not XREBlueprintSchema.is_of_class(value, cls):
+		_bp_error(run, block_id, "Expected %s, got %s." % [cls, (value as Object).get_class()])
+		return null
+	return value
+
+
+# A field of what a Break took apart (D-139); null stays null, its error already reported.
+func _bp_field(value: Variant, name: StringName, run: XREBlueprintRun, block_id: int) -> Variant:
+	if value == null:
+		return null
+	if value is Object:
+		if not name in value:
+			_bp_error(run, block_id, "No field %s." % name)
+			return null
+		return (value as Object).get(name)
+	return value[name]
 
 
 # Component [param index] of a broken value (D-084): null stays null, its error already reported.
@@ -256,12 +458,7 @@ func _bp_value8(run: XREBlueprintRun = null) -> Variant:
 
 # Add #9
 func _bp_value9(run: XREBlueprintRun = null) -> Variant:
-	return _bp_operate("add", _bp_value10(run), _bp_value8(run), run, 9)
-
-
-# Get Variable #10
-func _bp_value10(run: XREBlueprintRun = null) -> Variant:
-	return _bp_var_start
+	return _bp_operate("add", Vector3(0, 0, 0), _bp_value8(run), run, 9)
 
 
 # Set Property #11
@@ -308,7 +505,7 @@ func _bp_value15(run: XREBlueprintRun = null) -> Variant:
 
 # Multiply #16
 func _bp_value16(run: XREBlueprintRun = null) -> Variant:
-	return _bp_operate("multiply", 0.0, _bp_value19(run), run, 16)
+	return _bp_operate("multiply", _bp_value17(run), _bp_value19(run), run, 16)
 
 
 # Sin #17
@@ -430,6 +627,40 @@ func _bp_execute(block_id: int, run: XREBlueprintRun) -> void:
 			23: block_id = await _bp_n23(run)
 			24: block_id = await _bp_n24(run)
 			25: block_id = await _bp_n25(run)
+			_: return
+		steps += 1
+		if steps >= 64 and block_id >= 0 and _bp_alive(run):
+			steps = 0
+			await get_tree().process_frame
+
+
+# Function function_1
+func _bp_fn_function_1(parent: XREBlueprintRun, entered: int) -> Array:
+	var run := _bp_child(parent, [], "function_1", [])
+	if run == null:
+		return [0]
+	await _bp_f0_execute(2, run)
+	var result: Array = [run.exit]
+	result.append_array(run.returned)
+	return result
+
+
+# Return #2
+func _bp_f0_n2(run: XREBlueprintRun, entered: int = 0) -> int:
+	if not _bp_alive(run):
+		return -1
+	run.returned = []
+	run.exit = entered
+	run.stack.clear()
+	return -1
+
+
+# Iterative execution permits back edges without recursive call-stack growth.
+func _bp_f0_execute(block_id: int, run: XREBlueprintRun) -> void:
+	var steps := 0
+	while block_id >= 0 and _bp_alive(run):
+		match block_id:
+			2: block_id = await _bp_f0_n2(run)
 			_: return
 		steps += 1
 		if steps >= 64 and block_id >= 0 and _bp_alive(run):

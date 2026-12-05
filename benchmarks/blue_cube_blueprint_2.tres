@@ -15,7 +15,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(606.1074, -10.899872),
 "vr_depth": 0.46149075,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.40386054, 0.52882826, -0.013353109),
+"tilt": Quaternion(0.0027706248, -0.25513494, -0.024641788, 0.9665874)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -43,7 +49,15 @@ nodes = Array[Dictionary]([{
 "params": {},
 "position": Vector2(97.92576, 506.47507),
 "vr_depth": 0.65407157,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.4976125, -0.1258384, 0.41790643),
+"stretch": 0.026000000000000002,
+"tilt": Quaternion(0.08051438, 0.022051997, 0.6949217, 0.7142234),
+"widen": Vector2(0.022, 0.02)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -79,7 +93,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(307.46198, 708.79645),
 "vr_depth": 1.1230834,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.94878346, -0.04688716, 0.39269155),
+"tilt": Quaternion(-0.08745451, 0.0032232115, 0.7049143, 0.70387304)
+}
+}
 }, {
 "id": 4,
 "kind": "operator",
@@ -90,7 +110,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(199.45644, 617.6207),
 "vr_depth": 0.90773124,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.1456301, -0.06964934, 0.39239785),
+"tilt": Quaternion(-0.034733962, 0.045205675, 0.7235034, 0.6879628)
+}
+}
 }, {
 "id": 5,
 "kind": "operator",
@@ -101,7 +127,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(364.78174, 703.4766),
 "vr_depth": 1.3941584,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.7504627, -0.0380764, 0.38800526),
+"tilt": Quaternion(-0.029080154, 0.0066212867, 0.72789246, 0.6850424)
+}
+}
 }, {
 "id": 6,
 "kind": "set_variable",
@@ -111,7 +143,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(777.4184, 29.436447),
 "vr_depth": 0.75413877,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.83518714, 0.30063832, 0.10612458),
+"tilt": Quaternion(-0.056998145, -0.018079283, 0.006439565, 0.99818987)
+}
+}
 }, {
 "id": 7,
 "kind": "get_property",
@@ -122,7 +160,13 @@ nodes = Array[Dictionary]([{
 "position": Vector2(534.1833, 182.06647),
 "property_type": 9,
 "vr_depth": 0.49143094,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.61502117, 0.5639105, 0.14345324),
+"tilt": Quaternion(-0.0142783085, -0.13308881, -0.012862913, 0.9909178)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -175,7 +219,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(571.9109, 490.6468),
 "vr_depth": 1.6319065,
-"vr_rotation": Vector3(0, -1.5707964, 0)
+"vr_rotation": Vector3(0, -1.5707964, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.5279463, -0.079921246, 0.57745636),
+"tilt": Quaternion(-0.11189783, -0.025829235, 0.72846925, 0.6753846)
+}
+}
 }, {
 "id": 9,
 "kind": "operator",
@@ -186,7 +236,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(465.39468, 231.06863),
 "vr_depth": 1.9281336,
-"vr_rotation": Vector3(0, -1.5707964, 0)
+"vr_rotation": Vector3(0, -1.5707964, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.34989744, 0.039512873, -0.035754263),
+"tilt": Quaternion(0.66701347, 0.0010405583, 0.007881643, 0.7450033)
+}
+}
 }, {
 "id": 11,
 "kind": "set_property",
@@ -199,7 +255,13 @@ nodes = Array[Dictionary]([{
 "property_type": 9,
 "vr_depth": 2.4291878,
 "vr_links": ["target"],
-"vr_rotation": Vector3(0, -2.0943952, 0)
+"vr_rotation": Vector3(0, -2.0943952, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.055496, 0.074691415, -0.73076046),
+"tilt": Quaternion(-0.0092494795, -0.014388133, -0.6082884, 0.7935318)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -245,7 +307,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(-560.81464, -85.67761),
 "vr_depth": 2.432205,
-"vr_rotation": Vector3(0, -2.0943952, 0)
+"vr_rotation": Vector3(0, -2.0943952, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.4481764, 0.24303055, -0.4285183),
+"tilt": Quaternion(0.2335425, -0.5313729, 0.8086055, 0.09621795)
+}
+}
 }, {
 "id": 13,
 "kind": "operator",
@@ -256,7 +324,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(619.61774, 403.96408),
 "vr_depth": 1.2552475,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.7538784, -0.18799722, 0.70801175),
+"tilt": Quaternion(0.005158868, 0.016912049, 0.71958053, 0.6941839)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -292,7 +366,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(555.78534, 408.03613),
 "vr_depth": 1.0119762,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.9486747, -0.21249068, 0.7152666),
+"tilt": Quaternion(-0.02851445, 0.018398385, 0.72592914, 0.6869318)
+}
+}
 }, {
 "id": 15,
 "kind": "operator",
@@ -303,7 +383,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(441.73087, 424.82022),
 "vr_depth": 0.816469,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.1454322, -0.23670858, 0.7114095),
+"tilt": Quaternion(-0.013730698, 0.010250219, 0.7287847, 0.6845285)
+}
+}
 }, {
 "id": 16,
 "kind": "operator",
@@ -314,7 +400,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(502.28992, 558.8351),
 "vr_depth": 1.3298372,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.75279737, -0.11453819, 0.5622567),
+"tilt": Quaternion(0.005203609, -0.021390976, 0.72393775, 0.6895139)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -350,7 +442,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(429.3644, 531.2533),
 "vr_depth": 1.0882684,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.95108485, -0.12617552, 0.5480837),
+"tilt": Quaternion(-0.055890515, 0.053986516, 0.68582445, 0.72360665)
+}
+}
 }, {
 "id": 18,
 "kind": "operator",
@@ -361,7 +459,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(328.07288, 515.96497),
 "vr_depth": 0.8641854,
-"vr_rotation": Vector3(0, -1.0471976, 0)
+"vr_rotation": Vector3(0, -1.0471976, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.1420524, -0.13292241, 0.5591825),
+"tilt": Quaternion(0.016115269, 0.015573428, 0.7157172, 0.69803053)
+}
+}
 }, {
 "id": 19,
 "kind": "get_variable",
@@ -434,7 +538,13 @@ nodes = Array[Dictionary]([{
 "position": Vector2(774.68176, -30.342651),
 "vr_depth": 1.5512834,
 "vr_links": ["target"],
-"vr_rotation": Vector3(0, -1.5707964, 0)
+"vr_rotation": Vector3(0, -1.5707964, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.8111196, -0.11300433, -0.061366916),
+"tilt": Quaternion(0.5771019, -0.05188715, 0.10503913, 0.80822515)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -480,7 +590,14 @@ nodes = Array[Dictionary]([{
 "position": Vector2(596.63654, -81.7449),
 "vr_depth": 1.9078865,
 "vr_links": ["target"],
-"vr_rotation": Vector3(0, -1.5707964, 0)
+"vr_rotation": Vector3(0, -1.5707964, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.75739974, -0.18470001, -0.24211752),
+"tilt": Quaternion(0.58806807, -0.081696995, 0.0833231, 0.8003492),
+"yaw": -0.061583632908997155
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -526,7 +643,13 @@ nodes = Array[Dictionary]([{
 "position": Vector2(328.57767, -90.569305),
 "vr_depth": 2.2315674,
 "vr_links": ["target"],
-"vr_rotation": Vector3(0, -1.8325957, 0)
+"vr_rotation": Vector3(0, -1.8325957, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.7003251, -0.23081505, -0.43298697),
+"tilt": Quaternion(0.5977862, -0.05671895, 0.1072663, 0.7924195)
+}
+}
 }, {
 "id": 25,
 "kind": "set_property",
@@ -539,7 +662,14 @@ nodes = Array[Dictionary]([{
 "property_type": 3,
 "vr_depth": 1.1121416,
 "vr_links": ["target"],
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.83518714, 0.06320143, 0.10612458),
+"tilt": Quaternion(-0.009070826, -0.011000359, 0.00078750163, 0.9998981),
+"widen": Vector2(0.036, 0)
+}
+}
 }, {
 "function": {
 "advanced_shown": false,
@@ -575,7 +705,13 @@ nodes = Array[Dictionary]([{
 },
 "position": Vector2(580.9673, 220.84909),
 "vr_depth": 0.8602669,
-"vr_rotation": Vector3(0, -1.3089969, 0)
+"vr_rotation": Vector3(0, -1.3089969, 0),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.1114559, 0.06357622, 0.19501513),
+"tilt": Quaternion(0.00496695, -0.0068628094, 0.71825546, 0.69572794)
+}
+}
 }])
 edges = Array[Dictionary]([{
 "from": 4,
@@ -723,12 +859,22 @@ variables = Array[Dictionary]([{
 "name": "start",
 "value": Vector3(0, 0, 0),
 "vr_depth": 0.65263456,
-"vr_position": Vector2(516.8519, 305.83325)
+"vr_position": Vector2(516.8519, 305.83325),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-1.03669, 0.4420128, 0.052949965)
+}
+}
 }, {
 "name": "r",
 "value": 0.1,
 "vr_depth": 1.1877006,
-"vr_position": Vector2(732.93964, 862.61285)
+"vr_position": Vector2(732.93964, 862.61285),
+"vr_spaces": {
+"riser": {
+"position": Vector3(-0.94110936, -0.3160206, 0.43257648)
+}
+}
 }])
 host_path = NodePath("BlueCube")
 scene_path = "res://benchmarks/play_check.tscn"
