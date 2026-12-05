@@ -61,10 +61,10 @@ var fixed := 0
 var icon_only := true
 var turns := true
 var top_taken := false
-## The node's width, band, the side of its ends and half its height.
-var width := 0.0
+## The prism's width and depth, its band, the width and depth of its ends and half its height.
+var prism := Vector2.ZERO
 var band := 0.0
-var end_side := 0.0
+var end_size := Vector2.ZERO
 var top := 0.0
 
 var faces: Array[Face] = []
@@ -120,8 +120,8 @@ func set_ways(ways: PackedInt32Array) -> void:
 		_apply(faces[index])
 
 
-## The node [param new_band] tall between its collars, its top at [param new_top]: its faces fit again;
-## true if any changed.
+## The node [param new_band] tall between its collars, its top at [param new_top], [member prism] and [member
+## end_size] set for it: its faces fit again; true if any changed.
 func resize(new_band: float, new_top: float) -> bool:
 	band = new_band
 	top = new_top
@@ -202,8 +202,9 @@ func _apply(face: Face) -> bool:
 	if face.way < 0: return _show(face.name, false) or _show(face.icon, false)
 	var up := _top_of(face, face.way)
 	var basis := Basis(up.cross(face.normal), up, face.normal)
-	var long := end_side if face.end else band
-	var short := end_side if face.end else width
+	# An end runs along z; a side face's across is the prism's width or its depth.
+	var long := end_size.y if face.end else band
+	var short := end_size.x if face.end else absf(face.across.x) * prism.x + absf(face.across.z) * prism.y
 	var h := minf(long if face.way < 2 else short, LONGEST)
 	var w := minf(short if face.way < 2 else long, LONGEST)
 	# What the face shows: the icon (size, middle over the face's) and the name (text, size, middle).
@@ -253,7 +254,7 @@ func _apply(face: Face) -> bool:
 			icon_size = h * 0.36
 			icon_y = h * 0.2
 			name_y = -h * 0.24
-	var out := face.normal * (top + END_OUT if face.end else width * 0.5)
+	var out := face.normal * (top + END_OUT if face.end else (absf(face.normal.x) * prism.x + absf(face.normal.z) * prism.y) * 0.5)
 	var changed := false
 	if face.name != null:
 		changed = _show(face.name, size > 0)

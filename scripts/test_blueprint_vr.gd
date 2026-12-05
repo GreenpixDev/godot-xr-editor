@@ -853,7 +853,9 @@ func _riser_stretch(id: int) -> void:
 		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 		_left.invalidate_pose(&"grip")
 		await _frames()
+	await _riser_widen(id)
 	_document.set_feature(XREFeatureSettings.NODE_HEIGHT, XREFeatureSettings.FIXED, XREDocument.Source.PANEL)
+	_document.set_feature(XREFeatureSettings.NODE_SIDES, XREFeatureSettings.FIXED, XREDocument.Source.PANEL)
 	await _frames(6)
 	var center := _riser_node(id).node.global_position
 	var version := _service.blueprint.history.get_version()
@@ -872,7 +874,62 @@ func _riser_stretch(id: int) -> void:
 	await _frames(8)
 	while _service.blueprint.history.get_version() > version: _service.blueprint.undo()
 	_document.set_feature(XREFeatureSettings.NODE_HEIGHT, XREFeatureSettings.STRETCHES, XREDocument.Source.PANEL)
+	_document.set_feature(XREFeatureSettings.NODE_SIDES, XREFeatureSettings.STRETCHES, XREDocument.Source.PANEL)
 	await _frames(6)
+
+
+## Node sides Stretch (D-189): the hands moved apart across a held node make it wider or deeper, as they
+## went first; nothing changes till they have moved far enough to say; the release keeps it in one step.
+func _riser_widen(id: int) -> void:
+	var pointers := _service.get("_pointers") as Array
+	for way: Array in [["width", 0, 0.05, XREFeatureSettings.BOTH_WAYS], ["depth", 1, 0.04, XREFeatureSettings.PULLED_END]]:
+		_document.set_feature(XREFeatureSettings.STRETCH_FROM, way[3] as StringName, XREDocument.Source.PANEL)
+		await _frames()
+		var version := _service.blueprint.history.get_version()
+		var card := _riser_node(id)
+		var middle := card.node.global_position
+		var height := card.height
+		var size := card.riser.size
+		var across := (card.node.global_basis.x if way[1] == 0 else card.node.global_basis.z).normalized()
+		var by := float(way[2])
+		_aim(middle)
+		_right.set_input(&"grip", 1.0)
+		await _frames()
+		var start := middle + Vector3(0, 0, 0.4) + across * 0.12
+		_hold_left(start)
+		_left.set_input(&"grip", 1.0)
+		await _frames()
+		_hold_left(start + across * 0.008)
+		await _frames()
+		var second := pointers[1] as XREBlueprints.Pointer
+		_check(second.stretching == pointers[0] and second.stretch_part < 0 and _riser_node(id).riser.size.is_equal_approx(size),
+				"%s: the hands barely apart, which way is not said and nothing changes" % way[0])
+		_hold_left(start + across * by)
+		await _frames()
+		card = _riser_node(id)
+		var grew := card.riser.size - size
+		var wanted := Vector2(by, 0) if way[1] == 0 else Vector2(0, by)
+		_check(second.stretch_part == (0 if way[1] == 0 else 2) and grew.distance_to(wanted) < 0.0025 and is_equal_approx(card.height, height),
+				"%s: the node grows that way as the hands moved apart: %s, part %d" % [way[0], grew, second.stretch_part])
+		var shift := card.node.global_position - middle
+		var moved := Vector3.ZERO if way[3] == XREFeatureSettings.BOTH_WAYS else across * by * 0.5
+		_check(shift.distance_to(moved) < 0.003, "%s: with Stretch %s its middle: %s" % [way[0], way[3], shift])
+		_left.set_input(&"grip", 0.0)
+		await _frames()
+		_right.set_input(&"grip", 0.0)
+		await _frames(8)
+		var place := XREBlueprintGraph.space_place(_service.blueprint.graph.find_node(id), XREBlueprintGraph.RISER_SPACE)
+		_check(_service.blueprint.history.get_version() == version + 1 and (place.get("widen", Vector2.ZERO) as Vector2).distance_to(wanted) < 0.0025,
+				"%s: let go, it is kept, one step: %s" % [way[0], place.get("widen")])
+		_check(_riser_node(id).riser.size.distance_to(size + wanted) < 0.0025, "%s: and the node stands so" % way[0])
+		_service.blueprint.undo()
+		await _frames(6)
+		_check(_riser_node(id).riser.size.is_equal_approx(size), "%s: undo takes it back" % way[0])
+		_left.set_pose(&"aim", Transform3D(Basis.IDENTITY, Vector3(-5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		_left.invalidate_pose(&"grip")
+		await _frames()
+	_document.set_feature(XREFeatureSettings.STRETCH_FROM, XREFeatureSettings.BOTH_WAYS, XREDocument.Source.PANEL)
+	await _frames()
 
 
 ## Node inspect To hand (D-185): a trigger on a node brings it to that hand, which it follows; the other

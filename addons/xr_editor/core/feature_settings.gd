@@ -149,8 +149,12 @@ const NAME_ON_AIM := &"name_on_aim"
 ## hand and move the hands apart along it; [constant FIXED]: every node keeps its height.
 const NODE_HEIGHT := &"node_height"
 const STRETCHES := &"stretches"
-## With [constant STRETCHES]: [constant BOTH_WAYS], the node grows both ways from its middle;
-## [constant PULLED_END], the end by the holding hand stands, the other goes with the joining hand.
+## Riser: whether a node with a name can be made wider and deeper, each pair of its side faces apart —
+## [constant STRETCHES]: as [constant NODE_HEIGHT], the hands moving apart across it; [constant FIXED]: every
+## node keeps its width and depth.
+const NODE_SIDES := &"node_sides"
+## With [constant STRETCHES] of either: [constant BOTH_WAYS], the node grows both ways from its middle;
+## [constant PULLED_END], the end or face by the holding hand stands, the other goes with the joining hand.
 const STRETCH_FROM := &"stretch_from"
 const BOTH_WAYS := &"both_ways"
 const PULLED_END := &"pulled_end"
@@ -664,14 +668,23 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"labels": ["Stretch", "Fixed"],
 		"hint": "With Riser. Stretch: hold a node with a name by one grip, grip with the other hand and move your hands apart along the node (Node grab As object). Fixed: every node keeps its height.",
 	},
+	NODE_SIDES: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Node sides",
+		"values": [STRETCHES, FIXED],
+		"labels": ["Stretch", "Fixed"],
+		"hint": "With Riser. Stretch: hold a node with a name by one grip, grip with the other hand and move your hands apart across the node: it grows wider or deeper, as they went first (Node grab As object). Fixed: every node keeps its width and depth.",
+	},
 	STRETCH_FROM: {
 		"category": Category.EDITOR,
 		"group": &"riser",
-		"requires": {GRAPH_SPACE: [RISER], NODE_HEIGHT: [STRETCHES], NODE_GRAB: [AS_OBJECT]},
+		"requires": {GRAPH_SPACE: [RISER], NODE_GRAB: [AS_OBJECT]},
 		"title": "Stretch",
 		"values": [BOTH_WAYS, PULLED_END],
 		"labels": ["Both ways", "Pulled end"],
-		"hint": "With Node height Stretch. Both ways: the node's middle stands, both ends move. Pulled end: the end by the holding hand stands, the other goes with the second hand.",
+		"hint": "With Node height or Node sides Stretch. Both ways: the node's middle stands, both ends or faces move. Pulled end: the one by the holding hand stands, the other goes with the second hand.",
 	},
 	PURE_SHAPE: {
 		"category": Category.EDITOR,

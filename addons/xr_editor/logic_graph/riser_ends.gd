@@ -2,8 +2,8 @@
 class_name XRERiserEnds
 extends RefCounted
 ## Where the connectors of one end of a Riser node stand (Riser ports Connectors, D-186; mockup
-## https://claude.ai/artifact/BwkHUjYgywkoSR9WDhx8wJ): anywhere on the square of the end, inputs on the
-## top one and outputs on the bottom one. A pinned connector stays; a wired free one pulls towards the far
+## https://claude.ai/artifact/BwkHUjYgywkoSR9WDhx8wJ): anywhere on the end, a square or, with Node sides
+## stretched (D-189), a rectangle, inputs on the top one and outputs on the bottom one. A pinned connector stays; a wired free one pulls towards the far
 ## ends of its wires, nearer the rim the more aside they are; the others stand in free places; none nearer
 ## than [constant MIN_APART]. A place is (x, z) in the node's axes from the end's middle, in meters.
 ## Pure: no nodes, no allocation beyond the result.
@@ -35,6 +35,11 @@ static func limit(width: float) -> float:
 	return maxf(0.0, width * 0.5 - INSET)
 
 
+## [method limit] along x and along z of an end [param size] across each.
+static func limits(size: Vector2) -> Vector2:
+	return Vector2(limit(size.x), limit(size.y))
+
+
 ## How many connectors the end of a prism [param width] wide holds: a grid at [constant MIN_APART], and
 ## the middle of a 2 × 2 where it fits.
 static func capacity(width: float) -> int:
@@ -46,8 +51,9 @@ static func capacity(width: float) -> int:
 ## The place of each connector of an end whose places reach [param lim] from its middle. [param wanted][i] is
 ## the middle of the far ends of connector i's wires in the node's axes (x, z), [constant FREE] for none;
 ## [param exec][i] marks an execution port; [param pinned][i] one that stands at [param spots][i].
-## With [param fixed] (Belt ports Fixed) nothing pulls and nothing is pinned.
-static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: PackedByteArray, spots: PackedVector2Array, lim: float, fixed: bool = false) -> PackedVector2Array:
+## With [param fixed] (Belt ports Fixed) nothing pulls and nothing is pinned. [param lim] is how far the
+## places reach along x and along z.
+static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: PackedByteArray, spots: PackedVector2Array, lim: Vector2, fixed: bool = false) -> PackedVector2Array:
 	var count := wanted.size()
 	var places := PackedVector2Array()
 	places.resize(count)
@@ -58,7 +64,7 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 	for index: int in count:
 		stays[index] = not fixed and index < pinned.size() and pinned[index] != 0
 		if stays[index]:
-			places[index] = spots[index].clampf(-lim, lim)
+			places[index] = spots[index].clamp(-lim, lim)
 			placed[index] = true
 			continue
 		if fixed or wanted[index] == FREE: continue
@@ -69,9 +75,11 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 				places[index] = Vector2.ZERO
 				placed[index] = true
 			continue
-		places[index] = toward * (lim * minf(1.0, toward.length() / FULL_PULL) / maxf(absf(toward.x), absf(toward.y)))
+		# Out along its direction to the rim of the end, as far as the wire's end is aside.
+		var rim := minf(lim.x / maxf(absf(toward.x), _EPSILON), lim.y / maxf(absf(toward.y), _EPSILON))
+		places[index] = toward * (rim * minf(1.0, toward.length() / FULL_PULL))
 		placed[index] = true
-	var spacing := minf(SPREAD, lim)
+	var spacing := lim.min(Vector2(SPREAD, SPREAD))
 	for index: int in count:
 		if placed[index]: continue
 		# One alone, and the execution, take the middle.
@@ -119,10 +127,10 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 
 ## Moves connectors [param first] and [param second] apart by [param by], from the first to the second; one
 ## that stays leaves it all to the other.
-static func _part(places: PackedVector2Array, stays: Array[bool], first: int, second: int, by: Vector2, lim: float) -> void:
+static func _part(places: PackedVector2Array, stays: Array[bool], first: int, second: int, by: Vector2, lim: Vector2) -> void:
 	var share := 0.0 if stays[first] else 1.0 if stays[second] else 0.5
-	if not stays[first]: places[first] = (places[first] - by * share).clampf(-lim, lim)
-	if not stays[second]: places[second] = (places[second] + by * (1.0 - share)).clampf(-lim, lim)
+	if not stays[first]: places[first] = (places[first] - by * share).clamp(-lim, lim)
+	if not stays[second]: places[second] = (places[second] + by * (1.0 - share)).clamp(-lim, lim)
 
 
 ## How near the nearest other connector is to [param at]: of those before [param index] and those that stay.
@@ -135,14 +143,14 @@ static func _room(places: PackedVector2Array, stays: Array[bool], index: int, at
 
 ## The place of a grid over the end nearest to where connector [param index] is that has room, else the
 ## roomiest one.
-static func _nearest_room(places: PackedVector2Array, stays: Array[bool], index: int, lim: float) -> Vector2:
+static func _nearest_room(places: PackedVector2Array, stays: Array[bool], index: int, lim: Vector2) -> Vector2:
 	var best := places[index]
 	var near := INF
 	var roomiest := places[index]
 	var most := -1.0
 	for row: int in GRID + 1:
 		for column: int in GRID + 1:
-			var at := Vector2(column, row) / float(GRID) * 2.0 * lim - Vector2(lim, lim)
+			var at := Vector2(column, row) / float(GRID) * 2.0 * lim - lim
 			var room := _room(places, stays, index, at)
 			if room > most:
 				most = room

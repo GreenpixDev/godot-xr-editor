@@ -1401,12 +1401,13 @@ func get_riser_modes() -> Array[StringName]:
 			XREFeatureSettings.LONG_NECKS if options.long_necks else XREFeatureSettings.FLUSH]
 
 
-## Riser's names and node heights (D-188): Node height, Name overflow, Name facing and Name tip, as values
-## of their settings. Take effect on the next [method rebuild]; true if they changed.
-func set_riser_looks(height: StringName, overflow: StringName, facing: StringName, tip: StringName) -> bool:
-	if [height, overflow, facing, tip] == get_riser_looks(): return false
+## Riser's names and node sizes (D-188, D-189): Node height, Name overflow, Name facing, Name tip and Node
+## sides, as values of their settings. Take effect on the next [method rebuild]; true if they changed.
+func set_riser_looks(height: StringName, overflow: StringName, facing: StringName, tip: StringName, sides: StringName = XREFeatureSettings.STRETCHES) -> bool:
+	if [height, overflow, facing, tip, sides] == get_riser_looks(): return false
 	_pick_version += 1
 	_riser_options.stretches = height == XREFeatureSettings.STRETCHES
+	_riser_options.widens = sides == XREFeatureSettings.STRETCHES
 	_riser_options.overflow = overflow
 	_riser_options.facing = facing
 	_name_tip = tip
@@ -1414,10 +1415,11 @@ func set_riser_looks(height: StringName, overflow: StringName, facing: StringNam
 	return true
 
 
-## Riser's names and node heights as [method set_riser_looks] takes them.
+## Riser's names and node sizes as [method set_riser_looks] takes them.
 func get_riser_looks() -> Array[StringName]:
 	return [XREFeatureSettings.STRETCHES if _riser_options.stretches else XREFeatureSettings.FIXED,
-			_riser_options.overflow, _riser_options.facing, _name_tip]
+			_riser_options.overflow, _riser_options.facing, _name_tip,
+			XREFeatureSettings.STRETCHES if _riser_options.widens else XREFeatureSettings.FIXED]
 
 
 ## The graph space shown.
@@ -1664,7 +1666,9 @@ func _refresh_pins(card: Card, block: Dictionary) -> void:
 	for pin: XREBlueprintRiser.Pin in card.riser.pins:
 		pin.pinned = kept.has(pin.key)
 		if not pin.pinned: continue
-		if connectors: pin.spot = kept[pin.key]
+		if connectors:
+			pin.spot = kept[pin.key]
+			pin.kept_spot = pin.spot
 		else: pin.angle = deg_to_rad(float(kept[pin.key]))
 
 
@@ -1699,11 +1703,16 @@ func _commit_riser(document: XREBlueprintDocument, ids: Array[int], snap: bool =
 		else: place.erase("yaw")
 		if not card.tilt.is_equal_approx(Basis.IDENTITY): place["tilt"] = card.tilt.get_rotation_quaternion()
 		else: place.erase("tilt")
-		# Node height Stretch (D-188): a node stretched in this hold keeps its height; with Fixed none changes.
+		# Node height and Node sides Stretch (D-188, D-189): a node stretched in this hold keeps its height, its
+		# width and its depth; with Fixed none changes.
 		if card.riser.stretches and absf(card.riser.stretch - card.riser.kept_stretch) > 0.0005:
 			label = "Stretch Block"
 			if card.riser.stretch > 0.0005: place["stretch"] = snappedf(card.riser.stretch, 0.0001)
 			else: place.erase("stretch")
+		if card.riser.widens and card.riser.widen.distance_to(card.riser.kept_widen) > 0.0005:
+			label = "Stretch Block"
+			if card.riser.widen.length() > 0.0005: place["widen"] = card.riser.widen.snappedf(0.0001)
+			else: place.erase("widen")
 	return document.perform(document.commit.bind(label, state), &"vr_graph")
 
 
@@ -1777,7 +1786,8 @@ func preview_spot(id: int, port: int, input: bool, spot: Vector2) -> void:
 	_pick_version += 1
 	var card := _find_card(id)
 	pin.pinned = true
-	pin.spot = spot.clampf(-card.riser.end_limit, card.riser.end_limit)
+	pin.spot = spot.clamp(-card.riser.end_limit, card.riser.end_limit)
+	pin.kept_spot = pin.spot
 	_loosen(card)
 	# The end laid, the others make room; its tags' meshes move with it, so a held node merges nothing.
 	_lay_belt(card)
@@ -1797,7 +1807,7 @@ func commit_spot(document: XREBlueprintDocument, id: int, port: int, input: bool
 		if block["id"] != id: continue
 		var ends := (XREBlueprintGraph.space_place(block, XREBlueprintGraph.RISER_SPACE).get("ends", {}) as Dictionary).duplicate()
 		if free: ends.erase(pin.key)
-		else: ends[pin.key] = spot.clampf(-limit, limit).snappedf(0.0001)
+		else: ends[pin.key] = spot.clamp(-limit, limit).snappedf(0.0001)
 		XREBlueprintGraph.set_space_value(block, XREBlueprintGraph.RISER_SPACE, "ends", ends)
 	return document.perform(document.commit.bind("Free Port" if free else "Pin Port", state), &"vr_graph")
 
@@ -1925,18 +1935,48 @@ func get_node_pose(id: int) -> Transform3D:
 	return card.node.global_transform if card != null else Transform3D.IDENTITY
 
 
+## Node sides Stretch (D-189): whether node [param id] can be made wider and deeper.
+func can_widen(id: int) -> bool:
+	var card := _find_card(id)
+	return card != null and card.riser != null and card.riser.widens
+
+
+## How much wider (x) and deeper (y) than standard node [param id] stands now, and the most it can each way.
+func get_widen(id: int) -> Vector2:
+	var card := _find_card(id)
+	return card.riser.widen if card != null and card.riser != null else Vector2.ZERO
+
+
+func widen_limit(id: int) -> float:
+	var card := _find_card(id)
+	return maxf(0.0, XREBlueprintRiser.WIDEST - card.riser.standard_width) if card != null and card.riser != null else 0.0
+
+
 ## A second hand stretches the held node [param id] (D-188): it stands [param stretch] taller than standard
 ## with its middle at [param middle] (global), turned as it is, its body, collars and faces moved rather than
 ## made again; [method commit_move] keeps it.
 func preview_stretch(id: int, stretch: float, middle: Vector3) -> void:
 	var card := _find_card(id)
-	if card == null or card.riser == null or not card.riser.stretches: return
+	if card == null or card.riser == null: return
+	_preview_size(card, stretch if card.riser.stretches else card.riser.stretch, card.riser.widen, middle)
+
+
+## As [method preview_stretch], the node [param widen] wider (x) and deeper (y) than standard (D-189).
+func preview_widen(id: int, widen: Vector2, middle: Vector3) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null or not card.riser.widens: return
+	_preview_size(card, card.riser.stretch, widen.clamp(Vector2.ZERO, Vector2.ONE * widen_limit(id)), middle)
+
+
+func _preview_size(card: Card, stretch: float, widen: Vector2, middle: Vector3) -> void:
+	if not (card.riser.stretches or card.riser.widens): return
+	var id := card.id
 	_pick_version += 1
 	card.held_frame = Engine.get_process_frames()
 	var starts := _stretching != id
 	_stretching = id
-	if not is_equal_approx(stretch, card.riser.stretch):
-		XREBlueprintRiser.stretch_to(card, card.riser, stretch)
+	if not (is_equal_approx(stretch, card.riser.stretch) and widen.is_equal_approx(card.riser.widen)):
+		XREBlueprintRiser.stretch_to(card, card.riser, stretch, widen)
 	card.node.global_position = middle
 	if starts and _loose.has(id): _loose[id] = false
 	_lay_held([id])
@@ -3522,13 +3562,13 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 			card.yaw = card.block_yaw
 			card.block_tilt = riser_tilt(blocks[index])
 			card.tilt = card.block_tilt
-			# A node's height, kept or taken back (D-188), without making it again.
-			if card.riser.stretches:
-				card.riser.kept_stretch = minf(XREBlueprintRiser.stretch_of(blocks[index]), XREBlueprintRiser.TALLEST - card.riser.standard)
-				if not is_equal_approx(card.riser.stretch, card.riser.kept_stretch):
-					XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch)
-					stretched.append(card)
 			_refresh_pins(card, blocks[index])
+			# A node's size, kept or taken back (D-188, D-189), without making it again.
+			if card.riser.stretches: card.riser.kept_stretch = minf(XREBlueprintRiser.stretch_of(blocks[index]), XREBlueprintRiser.TALLEST - card.riser.standard)
+			if card.riser.widens: card.riser.kept_widen = XREBlueprintRiser.widen_of(blocks[index], card.riser.standard_width)
+			if _keeps_size(card): continue
+			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch, card.riser.kept_widen)
+			stretched.append(card)
 			continue
 		card.base = position_from_block(blocks[index])
 		card.block_yaw = yaw_of(blocks[index])
@@ -3547,6 +3587,14 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 		_merge_card(card)
 	update_wires()
 	return true
+
+
+## Whether [param card]'s Riser node stands as tall, as wide and as deep as its block keeps it; true of one
+## that doesn't stretch.
+static func _keeps_size(card: Card) -> bool:
+	var parts := card.riser
+	if not (parts.stretches or parts.widens): return true
+	return is_equal_approx(parts.stretch, parts.kept_stretch) and parts.widen.is_equal_approx(parts.kept_widen)
 
 
 ## Gives [param wire] the bends [param graph] keeps for it, on its edge or its link's block.
@@ -3632,8 +3680,8 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 	_orient(card)
 	if card.riser != null:
 		if _stretching == id: end_stretch()
-		if card.riser.stretches and not is_equal_approx(card.riser.stretch, card.riser.kept_stretch):
-			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch)
+		if not _keeps_size(card):
+			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch, card.riser.kept_widen)
 			if _loose.has(id): _loose[id] = false
 		_lay_held([id])
 		_face_riser(card)

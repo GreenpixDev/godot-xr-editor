@@ -116,7 +116,7 @@ func _test_ends() -> void:
 	_check(holds == [16, 5, 5, 5, 1, 9], "an end holds as many connectors as the mockup's table: %s" % str(holds))
 	var lim := XRERiserEnds.limit(XREBlueprintRiser.WIDTH)
 	var free := XRERiserEnds.FREE
-	var alone := XRERiserEnds.lay(PackedVector2Array([free]), PackedByteArray([0]), PackedByteArray([0]), PackedVector2Array([Vector2.ZERO]), lim)
+	var alone := XRERiserEnds.lay(PackedVector2Array([free]), PackedByteArray([0]), PackedByteArray([0]), PackedVector2Array([Vector2.ZERO]), Vector2.ONE * lim)
 	_check(alone[0] == Vector2.ZERO, "one connector without a wire takes the middle")
 	var three := _ends([free, free, free], [1, 0, 0], lim)
 	_check(three[0] == Vector2.ZERO and three[1].is_equal_approx(Vector2(-0.027, 0.027)) and three[2].is_equal_approx(Vector2(0.027, 0.027)),
@@ -128,7 +128,7 @@ func _test_ends() -> void:
 	var under := _ends([Vector2(0.01, 0.0)], [1], lim)
 	_check(under[0] == Vector2.ZERO, "an execution wired from right above or below stays in the middle")
 	var held := XRERiserEnds.lay(PackedVector2Array([free, Vector2(0.3, 0.0)]), PackedByteArray([0, 0]), PackedByteArray([1, 0]),
-			PackedVector2Array([Vector2(lim, 0), Vector2.ZERO]), lim)
+			PackedVector2Array([Vector2(lim, 0), Vector2.ZERO]), Vector2.ONE * lim)
 	_check(held[0].is_equal_approx(Vector2(lim, 0)) and held[1].distance_to(held[0]) >= XRERiserEnds.MIN_APART - 0.0002,
 			"a pinned connector stays, the one pulled there moves off it: %s" % str(held))
 	var pair := _ends([Vector2(0.3, 0.0), Vector2(0.3, 0.0)], [1, 0], lim)
@@ -142,8 +142,14 @@ func _test_ends() -> void:
 	var five := _ends([free, free, free, free, free], [0, 0, 0, 0, 0], XRERiserEnds.limit(XREBlueprintRiser.DIE))
 	_check(_least_apart(five) >= XRERiserEnds.MIN_APART - 0.0002, "a die's end holds five: %.1f mm" % (_least_apart(five) * 1000.0))
 	var still := XRERiserEnds.lay(PackedVector2Array([Vector2(0.3, 0), Vector2(0.3, 0)]), PackedByteArray([0, 0]), PackedByteArray([1, 0]),
-			PackedVector2Array([Vector2(-0.03, -0.03), Vector2.ZERO]), lim, true)
+			PackedVector2Array([Vector2(-0.03, -0.03), Vector2.ZERO]), Vector2.ONE * lim, true)
 	_check(still[0].is_equal_approx(Vector2(-0.027, 0.027)) and still[1].is_equal_approx(Vector2(0.027, 0.027)), "Belt ports Fixed: free places in order, nothing pulls or pins: %s" % str(still))
+	# A wide end (Node sides Stretch): out to its own rim along x and along z.
+	var wide := XRERiserEnds.limits(Vector2(0.19, 0.09))
+	var far := XRERiserEnds.lay(PackedVector2Array([Vector2(0.3, 0.0), Vector2(0.0, -0.3), Vector2(0.3, 0.3)]), PackedByteArray([0, 0, 0]), PackedByteArray([0, 0, 0]),
+			PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]), wide)
+	_check(far[0].is_equal_approx(Vector2(wide.x, 0)) and far[1].is_equal_approx(Vector2(0, -wide.y)) and far[2].is_equal_approx(Vector2(wide.y, wide.y)),
+			"a wide end: each pulls out to its rim: %s" % str(far))
 
 
 ## Riser ports Connectors on the door's graph and an operator of its own: each value of Port value and of
@@ -174,7 +180,7 @@ func _test_connectors() -> void:
 				var local := card.node.transform.affine_inverse() * port
 				if pin.input != (local.y > parts.top) or not pin.input != (local.y < parts.bottom): ends = false
 				if not _canvas.port_direction(card.id, pin.input, pin.index).is_equal_approx(card.node.basis * (Vector3.UP if pin.input else Vector3.DOWN)): ends = false
-			if maxf(absf(pin.spot.x), absf(pin.spot.y)) > parts.end_limit + 0.0001: inside = false
+			if absf(pin.spot.x) > parts.end_limit.x + 0.0001 or absf(pin.spot.y) > parts.end_limit.y + 0.0001: inside = false
 			for other: XREBlueprintRiser.Pin in parts.pins:
 				if other != pin and other.mode == pin.mode and other.input == pin.input and other.spot.distance_to(pin.spot) < XRERiserEnds.MIN_APART - 0.001: apart = false
 	_check(ends, "Connectors: inputs are sockets over the top end, outputs plugs under the bottom one")
@@ -262,7 +268,7 @@ func _test_connector_places(doc: XREBlueprintDocument, id: int) -> void:
 		if mode == s.DRAW_IO:
 			# Both outputs are pulled to that place of the rim: one stands on it, the other inward of it.
 			var other := _canvas.pin_spot(from.id, 1 - port, false)
-			_check(pulled.x > spot.x and absf(maxf(pulled.x, other.x) - from.riser.end_limit) < 0.0001 and absf(pulled.x - other.x) >= XRERiserEnds.MIN_APART - 0.001,
+			_check(pulled.x > spot.x and absf(maxf(pulled.x, other.x) - from.riser.end_limit.x) < 0.0001 and absf(pulled.x - other.x) >= XRERiserEnds.MIN_APART - 0.001,
 					"Draw.io: free connectors pull to the rim towards their neighbours, apart from each other: %s from %s, the other %s" % [pulled, spot, other])
 		else:
 			_check(pulled.is_equal_approx(spot) and not _canvas.can_pin(from.id, port, false), "Fixed: connectors stay in their places and take no pin")
@@ -288,7 +294,7 @@ func _test_connector_places(doc: XREBlueprintDocument, id: int) -> void:
 	_check(_canvas.pin_spot(id, 0, true).is_equal_approx(other) and _canvas.pin_spot(id, 1, true).distance_to(other) >= XRERiserEnds.MIN_APART - 0.001
 			and _canvas.is_pinned(id, 0, true), "dragged onto another, it stays and the free one makes room")
 	_canvas.preview_spot(id, 0, true, Vector2(1.0, 0.003))
-	var held := Vector2(card.riser.end_limit, 0.003)
+	var held := Vector2(card.riser.end_limit.x, 0.003)
 	_check(_canvas.pin_spot(id, 0, true).distance_to(held) < 0.0002, "it stays on its end: %s" % _canvas.pin_spot(id, 0, true))
 	var version := doc.history.get_version()
 	_check(_canvas.commit_spot(doc, id, 0, true, Vector2(1.0, 0.003)) and doc.history.get_version() == version + 1, "let go, it is pinned in one step")
@@ -423,7 +429,7 @@ func _ends(wanted: Array, exec: Array, lim: float) -> PackedVector2Array:
 	pinned.resize(wanted.size())
 	var spots := PackedVector2Array()
 	spots.resize(wanted.size())
-	return XRERiserEnds.lay(PackedVector2Array(wanted), PackedByteArray(exec), pinned, spots, lim)
+	return XRERiserEnds.lay(PackedVector2Array(wanted), PackedByteArray(exec), pinned, spots, Vector2.ONE * lim)
 
 
 func _least_apart(places: PackedVector2Array) -> float:
@@ -1100,9 +1106,9 @@ func _faces_of(text: String, icon_only: bool, turns: bool, band: float = 0.047) 
 	looks.icon_over = true
 	looks.icon_only = icon_only
 	looks.turns = turns
-	looks.width = XREBlueprintRiser.WIDTH
+	looks.prism = Vector2.ONE * XREBlueprintRiser.WIDTH
 	looks.band = band
-	looks.end_side = XREBlueprintRiser.WIDTH + 2.0 * XREBlueprintRiser.COLLAR_WIDEN
+	looks.end_size = looks.prism + Vector2.ONE * 2.0 * XREBlueprintRiser.COLLAR_WIDEN
 	looks.top = band * 0.5 + XREBlueprintRiser.COLLAR
 	looks.build(node)
 	return looks
@@ -1113,6 +1119,14 @@ func _faces_of(text: String, icon_only: bool, turns: bool, band: float = 0.047) 
 func _test_names() -> void:
 	var s := XREFeatureSettings
 	_check(s.get_values(s.NODE_HEIGHT) == [s.STRETCHES, s.FIXED] and s.get_values(s.STRETCH_FROM) == [s.BOTH_WAYS, s.PULLED_END], "Node height: Stretch, the default, or Fixed; Stretch Both ways or Pulled end")
+	_check(s.get_values(s.NODE_SIDES) == [s.STRETCHES, s.FIXED] and s.get_default(s.NODE_SIDES) == s.STRETCHES, "Node sides: Stretch, the default, or Fixed")
+	var wide := _faces_of("Tween Property Light Energy", true, true)
+	wide.prism.x = XREBlueprintRiser.WIDEST
+	wide.end_size.x = XREBlueprintRiser.WIDEST + 2.0 * XREBlueprintRiser.COLLAR_WIDEN
+	_check(wide.resize(wide.band, wide.top) and wide.faces[0].name.visible and wide.faces[0].name.text == "Tween Property Light Energy" and not wide.faces[1].name.visible,
+			"on a widened node the long name stands whole on its wide faces, the side faces as before")
+	_check(is_equal_approx(wide.faces[1].icon.position.x, XREBlueprintRiser.WIDEST * 0.5 + XRERiserNames.ICON_OUT)
+			and is_equal_approx(wide.faces[0].icon.position.z, XREBlueprintRiser.WIDTH * 0.5 + XRERiserNames.ICON_OUT), "each face stands out as far as its side: %s, %s" % [wide.faces[1].icon.position, wide.faces[0].icon.position])
 	_check(s.get_values(s.NAME_OVERFLOW) == [s.ICON_ONLY, s.ELLIPSIS] and s.get_values(s.NAME_FACING) == [s.AFTER_45, s.ON_FACES], "Name overflow and Name facing")
 	_check(s.get_values(s.NAME_TIP) == [s.AUTO, s.AT_RAY, s.OVER_NODE], "Name tip: Auto, At ray or Over node")
 	var short := _faces_of("Set Text", true, true)
@@ -1184,6 +1198,7 @@ func _test_stretch(doc: XREBlueprintDocument) -> void:
 	_canvas.rebuild(doc.graph)
 	doc.undo()
 	_canvas.rebuild(doc.graph)
+	_test_widen(doc)
 	var value := {"kind": "value", "params": {"value": 1.0}}
 	_check(not XREBlueprintRiser.can_stretch(value, [], [], s.DIE_AND_SENSOR), "a value doesn't stretch")
 	# Carried onto its side, a node's names turn; let go, they stay turned.
@@ -1221,8 +1236,61 @@ func _test_stretch(doc: XREBlueprintDocument) -> void:
 	_canvas.rebuild(doc.graph)
 
 
-## With each kind of ports, every node that stretches: stretched in the hands it is what it is when made anew
-## at that height, and a hold cancelled or the stretch undone puts every part back.
+## Node sides Stretch (D-189): a node with a name made wider and deeper apart by a preview, kept by the
+## move's commit in one step, up to the widest; Fixed keeps it standard; a narrower node holds a pinned
+## connector on its end and gives it back its place.
+func _test_widen(doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	var card := set_card_of(doc)
+	var id := card.id
+	var width := card.width
+	var most := XREBlueprintRiser.WIDEST - XREBlueprintRiser.WIDTH
+	_check(_canvas.can_widen(id) and is_equal_approx(_canvas.widen_limit(id), most), "a Set widens, up to the widest")
+	var before := card.node.transform
+	_canvas.preview_widen(id, Vector2(0.05, 1.0), card.node.global_position)
+	var box := (card.mesh.mesh as BoxMesh).size
+	_check(is_equal_approx(card.width, width + 0.05) and is_equal_approx(box.x, XREBlueprintRiser.WIDTH + 0.05) and is_equal_approx(box.z, XREBlueprintRiser.WIDEST)
+			and is_equal_approx(card.bounds.size.z, card.riser.half.y * 2.0) and card.node.transform.is_equal_approx(before),
+			"wider and deeper apart, the depth held to the widest: %s %s" % [box, card.bounds.size])
+	_canvas.preview_transform(id, before)
+	_check(is_equal_approx(card.width, width) and is_equal_approx((card.mesh.mesh as BoxMesh).size.x, XREBlueprintRiser.WIDTH), "a cancelled hold takes the width back")
+	_canvas.preview_widen(id, Vector2(0.05, 0.02), card.node.global_position)
+	var version := doc.history.get_version()
+	_check(_canvas.commit_move(doc, id) and doc.history.get_version() == version + 1, "the widening commits in one step")
+	var place := XREBlueprintGraph.space_place(doc.graph.find_node(id), XREBlueprintGraph.RISER_SPACE)
+	_check((place.get("widen", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(0.05, 0.02)) and not place.has("stretch"), "its block keeps its width and depth: %s" % place.get("widen"))
+	_check(_canvas.sync_placement(doc.graph) and is_equal_approx(_card(id).width, width + 0.05), "shown without a rebuild")
+	doc.undo()
+	_canvas.sync_placement(doc.graph)
+	_check(is_equal_approx(_card(id).width, width), "undo takes it back")
+	doc.redo()
+	_canvas.rebuild(doc.graph)
+	_check(is_equal_approx(_card(id).width, width + 0.05) and is_equal_approx(_card(id).riser.size.y, XREBlueprintRiser.WIDTH + 0.02), "a node made anew stands as wide")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO, s.FIXED)
+	_canvas.rebuild(doc.graph)
+	_check(is_equal_approx(_card(id).width, width) and not _canvas.can_widen(id) and _canvas.can_stretch(id), "Node sides Fixed: the standard width, the height still to give")
+	_canvas.set_riser_looks(s.STRETCHES, s.ICON_ONLY, s.AFTER_45, s.AUTO)
+	_canvas.rebuild(doc.graph)
+	# A connector pinned far out on the wide end, then the node narrowed in the hands and let go as it was.
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc, s.CONNECTORS)
+	card = _card(id)
+	var far := Vector2(card.riser.end_limit.x, 0.0)
+	_check(_canvas.commit_spot(doc, id, 0, true, far), "a connector pinned on the wide end's rim")
+	_canvas.sync_placement(doc.graph)
+	card = _card(id)
+	before = card.node.transform
+	_canvas.preview_widen(id, Vector2.ZERO, card.node.global_position)
+	var held := _canvas.pin_spot(id, 0, true)
+	_check(absf(held.x - XRERiserEnds.limit(XREBlueprintRiser.WIDTH)) < 0.0001, "narrowed, the end holds it: %s" % held)
+	_canvas.preview_transform(id, before)
+	_check(_canvas.pin_spot(id, 0, true).distance_to(far) < 0.0002, "and the cancelled hold gives it its place back: %s" % _canvas.pin_spot(id, 0, true))
+	doc.undo()
+	doc.undo()
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+
+
+## With each kind of ports, every node that stretches: stretched in the hands, taller or wider and deeper, it
+## is what it is when made anew so, and a hold cancelled or the stretch undone puts every part back.
 func _test_stretched_as_new() -> void:
 	var s := XREFeatureSettings
 	var doc := XREBlueprintDocument.new()
@@ -1245,28 +1313,35 @@ func _test_stretched_as_new() -> void:
 			if _card(id) == null or not _canvas.can_stretch(id): continue
 			var kind := str(block["kind"])
 			tried.append(kind)
-			var card := _card(id)
-			var home := card.node.transform
-			var standard := _part_boxes(card)
-			_canvas.preview_stretch(id, 0.06, card.node.global_position)
-			var carried := _part_boxes(card)
-			_canvas.preview_transform(id, home)
-			_note(wrong, kind, "cancelled", _missing(standard, _part_boxes(card)))
-			_canvas.preview_stretch(id, 0.06, card.node.global_position)
-			# Where it is: a node let go by a column would snap to its axis (item 6).
-			_canvas.commit_column(doc, [id])
-			_canvas.end_stretch()
-			_canvas.sync_placement(doc.graph)
-			doc.undo()
-			_canvas.sync_placement(doc.graph)
-			_note(wrong, kind, "undone", _missing(standard, _part_boxes(_card(id))))
-			doc.redo()
-			_canvas.rebuild(doc.graph)
-			_note(wrong, kind, "made anew", _missing(_part_boxes(_card(id)), carried))
-			doc.undo()
-			_canvas.rebuild(doc.graph)
+			for way: String in ["taller", "wider and deeper"]:
+				var card := _card(id)
+				var home := card.node.transform
+				var standard := _part_boxes(card)
+				_stretch_by(id, way, card.node.global_position)
+				var carried := _part_boxes(card)
+				_canvas.preview_transform(id, home)
+				_note(wrong, kind, way + " cancelled", _missing(standard, _part_boxes(card)))
+				_stretch_by(id, way, card.node.global_position)
+				# Where it is: a node let go by a column would snap to its axis (item 6).
+				_canvas.commit_column(doc, [id])
+				_canvas.end_stretch()
+				_canvas.sync_placement(doc.graph)
+				doc.undo()
+				_canvas.sync_placement(doc.graph)
+				_note(wrong, kind, way + " undone", _missing(standard, _part_boxes(_card(id))))
+				doc.redo()
+				_canvas.rebuild(doc.graph)
+				_note(wrong, kind, way + " made anew", _missing(_part_boxes(_card(id)), carried))
+				doc.undo()
+				_canvas.rebuild(doc.graph)
 		_check(tried.size() >= 5 and wrong.is_empty(), "%s: %s stretch whole; not: %s" % [variant[0], ", ".join(tried), "; ".join(wrong)])
 	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+
+
+## Stretches the held node [param id] one [param way] by a preview, its middle at [param middle].
+func _stretch_by(id: int, way: String, middle: Vector3) -> void:
+	if way == "taller": _canvas.preview_stretch(id, 0.06, middle)
+	else: _canvas.preview_widen(id, Vector2(0.05, 0.03), middle)
 
 
 ## Adds to [param wrong] what of a [param kind] node is [param missing] when [param state].
@@ -1274,13 +1349,14 @@ func _note(wrong: PackedStringArray, kind: String, state: String, missing: Packe
 	if not missing.is_empty(): wrong.append("%s %s: %s" % [kind, state, ", ".join(missing.slice(0, 3))])
 
 
-## The boxes of a card's own parts in its node's space, merges left out, with their classes and names.
+## The boxes of a card's own parts in its node's space, merges and hidden ones left out (a name or an icon a
+## face doesn't show may keep the place it had), with their classes and names.
 func _part_boxes(card: XREBlueprintCanvas.Card) -> Array[Array]:
 	var into: Array[Array] = []
 	var back := card.node.global_transform.affine_inverse()
 	for child: Node in card.node.find_children("*", "VisualInstance3D", true, false):
-		if child.has_meta(XRECardMerge.MERGED): continue
 		var part := child as VisualInstance3D
+		if child.has_meta(XRECardMerge.MERGED) or not part.visible: continue
 		var text := (part as Label3D).text if part is Label3D else ""
 		into.append([(back * part.global_transform) * part.get_aabb(), "%s '%s' of %s" % [part.get_class(), text if not text.is_empty() else str(part.name), part.get_parent().name]])
 	return into
