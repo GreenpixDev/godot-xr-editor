@@ -192,6 +192,12 @@ const NODE_TURN := &"node_turn"
 const RETURNS := &"returns"
 const STAYS := &"stays"
 const FREE := &"free"
+## Riser: what a node's turn snaps to once the grip lets it go: [constant OFF], nothing; [constant GRID_45]
+## or [constant GRID_22], the nearest yaw, pitch and roll about its column in steps of 45° or 22.5°; a column
+## turned by its pipe, the same steps (the author, 2026-12-05).
+const TURN_GRID := &"turn_grid"
+const GRID_45 := &"grid_45"
+const GRID_22 := &"grid_22_5"
 ## Riser: what a node's ports are (D-186): [constant BELTS], pins round the collars, as before;
 ## [constant CONNECTORS], inputs as sockets on the top end, outputs as plugs under the bottom one,
 ## anywhere on the end, their names on tags that turn to the eye.
@@ -696,6 +702,15 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [RETURNS, STAYS, FREE],
 		"labels": ["Returns", "Stays", "Free"],
 		"hint": "With Node grab Upright: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical. Free: it stays as you let it go, tilted or upside down too.",
+	},
+	TURN_GRID: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER]},
+		"title": "Turn grid",
+		"values": [OFF, GRID_45, GRID_22],
+		"labels": ["Off", "45°", "22.5°"],
+		"hint": "With Riser: let go of a node you turned and it snaps to the nearest yaw, pitch and roll about its column in these steps; a column turned by its pipe turns in them too. Off: it stays as let go.",
 	},
 	NODE_FACING: {
 		"category": Category.EDITOR,

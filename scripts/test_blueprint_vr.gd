@@ -981,6 +981,21 @@ func _riser_inspect_carry(id: int) -> void:
 	await _frames(6)
 	_service.select_block(-1)
 	await _frames()
+	# Turn grid 45°: carried and rolled 30° by its grip, it stands at 45° let go.
+	_document.set_feature(XREFeatureSettings.TURN_GRID, XREFeatureSettings.GRID_45, XREDocument.Source.PANEL)
+	home = _riser_node(id).node.global_transform
+	_aim(home.origin)
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	_right.set_pose(&"aim", Transform3D(Basis(Vector3.BACK, deg_to_rad(30.0)), home.origin + Vector3(0.35, 0, 0.4)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await _frames()
+	_right.set_input(&"grip", 0.0)
+	await _frames(6)
+	_check(_same_turn(_riser_node(id).node.global_basis, Basis(Vector3.BACK, PI / 4.0) * home.basis.orthonormalized()), "Turn grid 45°: rolled 30°, let go it stands at 45°: %s" % _riser_node(id).node.global_basis)
+	_service.blueprint.undo()
+	_document.set_feature(XREFeatureSettings.TURN_GRID, XREFeatureSettings.OFF, XREDocument.Source.PANEL)
+	_aim(Vector3(5, 4, -2))
+	await _frames(6)
 
 
 ## Node inspect: a click of the trigger on a variable's box brings it to the hand; the ray taken off it with

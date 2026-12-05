@@ -2940,6 +2940,9 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		if hand.grip_held and hand.get_has_tracking_data():
 			canvas.preview_column(pointer.column, pointer.column_starts, pointer.column_yaws, pointer.column_axis, _column_angle(pointer) - pointer.column_from)
 			return true
+		var step := _turn_grid()
+		if step > 0.0 and hand.get_has_tracking_data():
+			canvas.preview_column(pointer.column, pointer.column_starts, pointer.column_yaws, pointer.column_axis, snappedf(wrapf(_column_angle(pointer) - pointer.column_from, -PI, PI), step))
 		canvas.commit_column(blueprint, pointer.column)
 		pointer.column.clear()
 		hand.unclaim(self)
@@ -3711,9 +3714,18 @@ func _reel(pointer: Pointer) -> void:
 	pointer.along = along
 
 
+## Turn grid: its step in radians, 0 when Off.
+func _turn_grid() -> float:
+	match _document.features.get_value(XREFeatureSettings.TURN_GRID):
+		XREFeatureSettings.GRID_45: return PI / 4.0
+		XREFeatureSettings.GRID_22: return PI / 8.0
+	return 0.0
+
+
 func _finish_hold(pointer: Pointer, commit: bool) -> void:
 	if pointer.block >= 0 and not pointer.group.is_empty():
 		if commit:
+			if canvas.riser() and _grabs_as_object(): canvas.snap_turn(pointer.block, _turn_grid())
 			var moved: Array[int] = [pointer.block]
 			moved.append_array(pointer.group)
 			canvas.commit_moves(blueprint, moved)
@@ -3724,9 +3736,11 @@ func _finish_hold(pointer: Pointer, commit: bool) -> void:
 		# Riser, Node turn: let go, a node turned in the hands turns back (Returns), stays at the nearest
 		# 90° about the vertical (Stays) or as let go (Free), in one step of the history with its move.
 		var node_turn: StringName = _document.features.get_value(XREFeatureSettings.NODE_TURN)
-		if commit and canvas.riser() and pointer.turn != Basis.IDENTITY and node_turn != XREFeatureSettings.RETURNS:
-			canvas.keep_turn(pointer.block, pointer.turn, node_turn == XREFeatureSettings.FREE)
+		var kept := commit and canvas.riser() and pointer.turn != Basis.IDENTITY and node_turn != XREFeatureSettings.RETURNS
+		if kept: canvas.keep_turn(pointer.block, pointer.turn, node_turn == XREFeatureSettings.FREE)
 		pointer.turn = Basis.IDENTITY
+		# Turn grid: a node turned in the hand, or by the other, snaps as it is let go.
+		if commit and canvas.riser() and (kept or _grabs_as_object()): canvas.snap_turn(pointer.block, _turn_grid())
 		if commit: canvas.commit_move(blueprint, pointer.block)
 		else: canvas.preview_transform(pointer.block, pointer.before)
 	elif not pointer.box.is_empty():

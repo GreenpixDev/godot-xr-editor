@@ -342,6 +342,25 @@ static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: flo
 	if parts.looks != null: parts.looks.resize(band, parts.top)
 
 
+## Turn grid: the turn nearest [param turn] of those made of a yaw, a pitch and a roll each a multiple of
+## [param step] radians.
+static func grid_turn(turn: Basis, step: float) -> Basis:
+	var wanted := turn.orthonormalized().get_rotation_quaternion()
+	var count := roundi(TAU / step)
+	var upright := floori(PI * 0.5 / step + 0.001)
+	var best := Basis.IDENTITY
+	var nearest := -1.0
+	for yaw: int in count:
+		for pitch: int in range(-upright, upright + 1):
+			for roll: int in count:
+				var candidate := Basis.from_euler(Vector3(pitch * step, yaw * step, roll * step))
+				var near := absf(candidate.get_rotation_quaternion().dot(wanted))
+				if near > nearest + 0.000001:
+					nearest = near
+					best = candidate
+	return best
+
+
 ## Stands the plus and the trash of [param card]'s Riser node upright over all it reaches, however the node
 ## is turned out of its column: the plus left of the trash as seen from the column's front. Their points are
 ## kept in the node's axes, as the rays read them. Returns whether they moved.

@@ -49,6 +49,7 @@ func _run() -> void:
 	_test_variants(doc)
 	_test_gestures(doc)
 	_test_buttons(doc)
+	_test_turn_grid(doc)
 	_test_levels(doc)
 	_test_copies(doc)
 	_test_names()
@@ -915,6 +916,31 @@ func _test_buttons(doc: XREBlueprintDocument) -> void:
 	_canvas.set_trash_shown(true)
 	_canvas.rebuild(doc.graph)
 	_check(set_card_of(doc).trash.get_child_count() == 1, "shown again")
+
+
+## Turn grid: a node let go snaps to the nearest yaw, pitch and roll in steps, and its column's turn in them.
+func _test_turn_grid(doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	_check(s.get_values(s.TURN_GRID) == [s.OFF, s.GRID_45, s.GRID_22] and s.get_default(s.TURN_GRID) == s.OFF, "Turn grid: Off by default, 45° or 22.5°")
+	for step: float in [PI / 4.0, PI / 8.0]:
+		var wanted := Basis.from_euler(Vector3(step, step * 2.0, -step))
+		var near := Basis(Vector3(1, 2, 3).normalized(), 0.08) * wanted
+		_check(XREBlueprintRiser.grid_turn(near, step).is_equal_approx(wanted), "a turn near a step of %.1f° snaps to it" % rad_to_deg(step))
+		_check(XREBlueprintRiser.grid_turn(Basis.IDENTITY, step).is_equal_approx(Basis.IDENTITY), "an upright node stays upright")
+	_canvas.rebuild(doc.graph)
+	var card := set_card_of(doc)
+	var id := card.id
+	var column := Basis(Vector3.UP, card.yaw)
+	_canvas.preview_carry(id, Basis(column.x, deg_to_rad(52.0)), card.node.global_position + Vector3(0, 0, 0.5), Vector3.ZERO)
+	var middle := card.node.position
+	_canvas.snap_turn(id, PI / 4.0)
+	_check(card.node.basis.is_equal_approx(Basis(column.x, PI / 4.0) * column) and card.node.position.is_equal_approx(middle),
+			"a node tipped 52° snaps to 45° about its middle")
+	_check(_canvas.commit_move(doc, id), "and commits")
+	_canvas.rebuild(doc.graph)
+	_check(_card(id).node.basis.is_equal_approx(Basis(column.x, PI / 4.0) * column), "kept snapped")
+	doc.undo()
+	_canvas.rebuild(doc.graph)
 
 
 ## Graph detail By distance on Riser nodes (item 9): flags and values go past 1.2 m, the name past 1.6 m, the

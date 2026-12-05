@@ -2000,6 +2000,19 @@ func keep_turn(id: int, turn: Basis, free: bool = false) -> void:
 	_face_riser(card)
 
 
+## Turn grid: turns node [param id], as it stands, about its middle to the nearest turn of a grid of
+## [param step] radians about its column, for its commit.
+func snap_turn(id: int, step: float) -> void:
+	var card := _find_card(id)
+	if card == null or card.riser == null or step <= 0.0: return
+	_pick_version += 1
+	card.tilt = XREBlueprintRiser.grid_turn(card.tilt, step)
+	_orient(card)
+	_lay_belts(card)
+	_face_riser(card)
+	update_wires()
+
+
 ## The nodes of the column of graph edge [param edge], an execution pipe (item 6): the nodes standing on its
 ## two ends' axis, wired by execution, and their sources; empty when it is no Riser pipe.
 func column_of_edge(edge: int) -> Array[int]:
