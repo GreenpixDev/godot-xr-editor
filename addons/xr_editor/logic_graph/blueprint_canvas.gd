@@ -3627,6 +3627,15 @@ func commit_box_move(document: XREBlueprintDocument, variable: String) -> bool:
 	return document.perform(document.commit.bind("Move Variable", state), &"vr_graph")
 
 
+## Node inspect: shows the box of [param variable] the part [param amount] (0 to 1) of the way from its place
+## to [param center] (global), turned that part of [param turn] from its own orientation; with 0 it stands at
+## its place again. Nothing is kept.
+func preview_box_inspect(variable: String, center: Vector3, turn: Basis, amount: float) -> void:
+	_pick_version += 1
+	_boxes.inspect_box(variable, center, turn, amount)
+	update_wires()
+
+
 ## Shows the box of [param variable] at [param point] (the canvas's space) without editing the graph (D-078).
 func preview_box_move(variable: String, point: Vector3) -> void:
 	_pick_version += 1

@@ -74,6 +74,8 @@ class Box:
 	## The variable.
 	var name := ""
 	var node: Node3D
+	## Where it stands, in the canvas's space; a box by a hand (Node inspect) goes back there.
+	var home := Vector3.ZERO
 	var type := TYPE_NIL
 	## Its port category: a collection's with its elements' (D-143).
 	var category := XREBlueprintGraph.VALUE
@@ -204,7 +206,8 @@ func place(places: Dictionary[String, Vector3]) -> void:
 	pick_version += 1
 	for box: Box in _boxes:
 		if not places.has(box.name): continue
-		box.node.position = places[box.name]
+		box.home = places[box.name]
+		box.node.position = box.home
 		_orient(box)
 
 
@@ -229,8 +232,23 @@ func move_box(variable: String, point: Vector3) -> void:
 	pick_version += 1
 	for box: Box in _boxes:
 		if box.name != variable: continue
+		box.home = point
 		box.node.position = point
 		_orient(box)
+
+
+## Node inspect: shows the box of [param variable] the part [param amount] (0 to 1) of the way from its place
+## to [param center] (global), turned that part of [param turn] from its own orientation.
+func inspect_box(variable: String, center: Vector3, turn: Basis, amount: float) -> void:
+	pick_version += 1
+	for box: Box in _boxes:
+		if box.name != variable: continue
+		box.node.position = box.home
+		_orient(box)
+		if amount <= 0.0: continue
+		var home := box.node.global_transform
+		var part := Basis(Quaternion.IDENTITY.slerp(turn.get_rotation_quaternion(), amount))
+		box.node.global_transform = Transform3D(part * home.basis, home.origin.lerp(center, amount))
 
 
 func _add_box(variable: String, value: Variant, type: int, point: Vector3, style: StringName, used: bool, expression: String = "", collapsed: bool = false) -> void:
@@ -243,6 +261,7 @@ func _add_box(variable: String, value: Variant, type: int, point: Vector3, style
 	box.category = XREBlueprintCollections.category_of(value) if value != null else XREBlueprintGraph.port_type(type)
 	box.node = Node3D.new()
 	box.node.name = "Box_" + variable
+	box.home = point
 	box.node.position = point
 	add_child(box.node)
 	_orient(box)

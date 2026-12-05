@@ -624,6 +624,8 @@ func _test_riser_hands() -> void:
 		await _riser_object_grip(id)
 		await _riser_stretch(id)
 		await _riser_inspect(id)
+		await _riser_inspect_carry(id)
+		await _riser_box_inspect()
 	while _service.blueprint.history.get_version() > start: _service.blueprint.undo()
 	for key: StringName in [XREFeatureSettings.NODE_TURN, XREFeatureSettings.NODE_GRAB, XREFeatureSettings.NODE_INSPECT, XREFeatureSettings.STRETCH_FROM]:
 		_document.set_feature(key, XREFeatureSettings.get_default(key), XREDocument.Source.PANEL)
@@ -942,12 +944,98 @@ func _riser_inspect(id: int) -> void:
 	await _frames()
 
 
-## Waits till the node by a hand is there ([param amount] 1) or the one sent back is at its place (0).
+## Waits till the node or the box by a hand is there ([param amount] 1) or the one sent back is at its place (0).
 func _inspected(amount: float) -> void:
 	for frame: int in 900:
 		await get_tree().process_frame
-		if amount > 0.0 and float(_service.get("_inspect_amount")) >= 1.0 and int(_service.get("_inspect_id")) >= 0 and frame > 2: return
-		if amount <= 0.0 and int(_service.get("_back_id")) < 0 and frame > 2: return
+		var by_hand: bool = int(_service.get("_inspect_id")) >= 0 or not str(_service.get("_inspect_box")).is_empty()
+		if amount > 0.0 and float(_service.get("_inspect_amount")) >= 1.0 and by_hand and frame > 2: return
+		if amount <= 0.0 and int(_service.get("_back_id")) < 0 and str(_service.get("_back_box")).is_empty() and frame > 2: return
+
+
+## Node inspect: the grip of the hand a node is by takes it as it stands, carries it, and let go keeps it
+## where it was carried to, in one step.
+func _riser_inspect_carry(id: int) -> void:
+	_document.set_feature(XREFeatureSettings.NODE_INSPECT, XREFeatureSettings.TO_HAND, XREDocument.Source.PANEL)
+	await _frames()
+	var pointers := _service.get("_pointers") as Array
+	var version := _service.blueprint.history.get_version()
+	var home := _riser_node(id).node.global_transform
+	await _click(home.origin)
+	await _inspected(1.0)
+	var stood := _riser_node(id).node.global_position
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	var holder := pointers[0] as XREBlueprints.Pointer
+	_check(holder.held == _service.canvas and holder.block == id and int(_service.get("_inspect_id")) == -1, "its hand's grip takes the node by the hand")
+	_check(_riser_node(id).node.global_position.distance_to(stood) < 0.003, "from where it stood: %s for %s" % [_riser_node(id).node.global_position, stood])
+	_aim(home.origin + Vector3(0.35, 0.05, 0))
+	await _frames()
+	var carried := _riser_node(id).node.global_position
+	_check(carried.distance_to(stood) > 0.2, "and carries it: %s" % carried)
+	_right.set_input(&"grip", 0.0)
+	await _frames(6)
+	_check(_service.blueprint.history.get_version() == version + 1 and _riser_node(id).node.global_position.distance_to(carried) < 0.06,
+			"let go, it stays there, in one step: %s for %s" % [_riser_node(id).node.global_position, carried])
+	_service.blueprint.undo()
+	await _frames(6)
+	_service.select_block(-1)
+	await _frames()
+
+
+## Node inspect: a click of the trigger on a variable's box brings it to the hand; the ray taken off it with
+## the trigger held draws a wire; the grip of its hand carries a box by it.
+func _riser_box_inspect() -> void:
+	var canvas := _service.canvas
+	var pointers := _service.get("_pointers") as Array
+	var variables: StringName = _document.features.get_value(XREFeatureSettings.VARIABLE_INPUT)
+	_document.set_feature(XREFeatureSettings.VARIABLE_INPUT, XREFeatureSettings.BOXES, XREDocument.Source.PANEL)
+	_check(_service.blueprint.add_variable("held_speed", 1.5), "a variable for its box")
+	await _frames(6)
+	var version := _service.blueprint.history.get_version()
+	var home := canvas.get_boxes().box_point("held_speed")
+	# On its lid, by the name: its lower part is its start value.
+	var at := canvas.to_global(home + Vector3(0, 0.015, 0))
+	await _click(at)
+	await _inspected(1.0)
+	var near := _rig.right_hand.global_position - _rig.right_hand.global_basis.z.normalized() * XREBlueprints.INSPECT_REACH
+	_check(str(_service.get("_inspect_box")) == "held_speed" and not _service.has_wire(_rig.right_hand), "a click on a variable's box brings it to the hand")
+	_check(canvas.to_global(canvas.get_boxes().box_point("held_speed")).distance_to(near) < 0.003, "just ahead of it")
+	await _pull_trigger()
+	await _inspected(0.0)
+	_check(str(_service.get("_inspect_box")).is_empty() and canvas.get_boxes().box_point("held_speed").is_equal_approx(home)
+			and _service.blueprint.history.get_version() == version, "its hand's trigger again puts it back, with no step")
+	_aim(at)
+	await _frames()
+	_right.set_input(&"trigger", 1.0)
+	await _frames()
+	_aim(at + Vector3(0.4, 0.2, 0))
+	await _frames()
+	_check(str(_service.get("_link_box")) == "held_speed" and _service.has_wire(_rig.right_hand), "the ray taken off the box with the trigger held draws a wire")
+	_right.set_input(&"trigger", 0.0)
+	await _frames()
+	_check(str(_service.get("_inspect_box")).is_empty(), "and brings nothing to the hand")
+	_service.call("_cancel_dropped_wire")
+	_service.cancel_connection()
+	await _frames(6)
+	await _click(at)
+	await _inspected(1.0)
+	var stood := canvas.to_global(canvas.get_boxes().box_point("held_speed"))
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	var holder := pointers[0] as XREBlueprints.Pointer
+	_check(holder.held == canvas and holder.box == "held_speed" and str(_service.get("_inspect_box")).is_empty(), "its hand's grip takes the box")
+	_aim(at + Vector3(-0.3, 0.05, 0))
+	await _frames()
+	_right.set_input(&"grip", 0.0)
+	await _frames(6)
+	var kept := canvas.to_global(canvas.get_boxes().box_point("held_speed"))
+	_check(_service.blueprint.history.get_version() == version + 1 and kept.distance_to(stood + Vector3(-0.3, 0.05, 0)) < 0.02,
+			"and let go it stays where carried, in one step: %s from %s" % [kept, stood])
+	_service.blueprint.undo()
+	_aim(Vector3(5, 4, -2))
+	_document.set_feature(XREFeatureSettings.VARIABLE_INPUT, variables, XREDocument.Source.PANEL)
+	await _frames(6)
 
 
 ## The right trigger pressed and let go where the right hand is.

@@ -80,6 +80,8 @@ const RISER_ASIDE := 0.3
 ## Node inspect: how far ahead of the hand's aim the node's middle stands, and how long it flies there or back.
 const INSPECT_REACH := 0.16
 const INSPECT_FLY := 0.15
+## Node inspect: how far the ray off a variable's box turns, with the trigger held, before it draws a wire.
+const BOX_DRAG_ANGLE := PI / 90.0
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
 		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.RISER_PORTS, XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_BEHIND,
@@ -203,6 +205,10 @@ class Pointer:
 	## Node inspect: this hand's grip turns the node by the other hand as a ball, from [member turn_from]
 	## and [member turn_start].
 	var inspect_turning := false
+	## Node inspect: the variable's box this hand's trigger went down on, and the point of it the ray met: let
+	## go on it, the box comes to the hand; the ray taken off it, a wire is drawn from it. Empty for none.
+	var box_press := ""
+	var box_press_point := Vector3.ZERO
 	## A pipe this hand's grip turns its column by: the column's nodes, their places and yaws then, its axis
 	## and the hand's angle about it then; empty for none.
 	var column: Array[int] = []
@@ -585,16 +591,18 @@ var _catalog := PackedStringArray()
 var _selected := -1
 ## Every selected block (D-122): several with Add to selection, the last one [member _selected].
 var _selected_blocks: Array[int] = []
-## Graph space Riser, Node inspect To hand: the node by the hand whose trigger selected it, -1 for none;
-## that hand's pointer; the turn the other hand gave it from its own orientation; where it goes and the
-## part of the way from its place it has come (0 to 1).
+## Graph space Riser, Node inspect To hand: the node by the hand whose trigger selected it, -1 for none,
+## or the variable's box by it, empty for none; that hand's pointer; the turn the other hand gave it from
+## its own orientation; where it goes and the part of the way from its place it has come (0 to 1).
 var _inspect_id := -1
+var _inspect_box := ""
 var _inspect_pointer: Pointer
 var _inspect_turn := Basis.IDENTITY
 var _inspect_center := Vector3.ZERO
 var _inspect_amount := 0.0
-## The node on its way back to its place, -1 for none, and where from.
+## The node or the box on its way back to its place, -1 or empty for none, and where from.
 var _back_id := -1
+var _back_box := ""
 var _back_center := Vector3.ZERO
 var _back_turn := Basis.IDENTITY
 var _back_amount := 0.0
@@ -2937,7 +2945,7 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		hand.unclaim(self)
 		return true
 	if pointer.inspect_turning:
-		if not hand.grip_held or _inspect_id < 0 or not hand.get_has_tracking_data():
+		if not hand.grip_held or not _inspecting() or not hand.get_has_tracking_data():
 			pointer.inspect_turning = false
 			hand.unclaim(self)
 			return true
@@ -2947,8 +2955,8 @@ func _update_riser_hand(pointer: Pointer) -> bool:
 		hand.hide_ray()
 		return true
 	if not hand.grip_pressed or not canvas.riser() or not _workspace.visible or not hand.is_free_for(self): return false
-	# A node by the other hand (Node inspect): this grip, wherever it is, turns it as a ball.
-	if _inspect_id >= 0:
+	# A node or a box by the other hand (Node inspect): this grip, wherever it is, turns it as a ball.
+	if _inspecting():
 		pointer.inspect_turning = true
 		pointer.turn_from = hand.global_position - _inspect_center
 		pointer.turn_start = _inspect_turn
@@ -3057,13 +3065,33 @@ func _inspects() -> bool:
 	return canvas.riser() and _workspace.visible and _document.features.get_value(XREFeatureSettings.NODE_INSPECT) == XREFeatureSettings.TO_HAND
 
 
+## Whether a node or a variable's box is by a hand (Node inspect).
+func _inspecting() -> bool:
+	return _inspect_id >= 0 or not _inspect_box.is_empty()
+
+
 ## Node inspect: brings block [param id], just selected alone by [param pointer]'s trigger, to that hand.
 func _begin_inspect(pointer: Pointer, id: int) -> void:
 	if not _inspects() or _selected_blocks != [id] or has_wire(pointer.hand): return
 	_end_inspect()
 	if _back_id == id: _back_id = -1
-	_leave(pointer)
 	_inspect_id = id
+	_bring_to_hand(pointer)
+
+
+## Node inspect: brings the box of [param variable], clicked by [param pointer]'s trigger, to that hand;
+## the blocks selected are let go.
+func _begin_box_inspect(pointer: Pointer, variable: String) -> void:
+	if not _inspects() or has_wire(pointer.hand) or not canvas.get_boxes().has_box(variable): return
+	_end_inspect()
+	if _back_box == variable: _back_box = ""
+	if not _selected_blocks.is_empty(): select_block(-1)
+	_inspect_box = variable
+	_bring_to_hand(pointer)
+
+
+func _bring_to_hand(pointer: Pointer) -> void:
+	_leave(pointer)
 	_inspect_pointer = pointer
 	_inspect_turn = Basis.IDENTITY
 	_inspect_amount = 0.0
@@ -3074,47 +3102,123 @@ func _begin_inspect(pointer: Pointer, id: int) -> void:
 	pointer.hand.claim(self)
 
 
-## Sends the node by a hand, if any, back to its place.
+## Sends the node or the box by a hand, if any, back to its place.
 func _end_inspect() -> void:
-	if _inspect_id < 0: return
-	if _back_id >= 0: canvas.preview_inspect(_back_id, _back_center, _back_turn, 0.0)
+	if not _inspecting(): return
+	_send_back()
 	_back_id = _inspect_id
+	_back_box = _inspect_box
 	_back_center = _inspect_center
 	_back_turn = _inspect_turn
 	_back_amount = _inspect_amount
 	var pointer := _inspect_pointer
 	_inspect_id = -1
+	_inspect_box = ""
 	_inspect_pointer = null
 	# The hand stays the graph's till its trigger is let go: the same press takes no scene object.
 	if pointer.hand.trigger_held: pointer.swallow = true
 	else: pointer.hand.unclaim(self)
 
 
-## Puts the nodes inspected at their places at once: before the graph shown changes.
+## Puts the nodes and boxes inspected at their places at once: before the graph shown changes.
 func _drop_inspect() -> void:
 	_end_inspect()
+	_send_back()
+
+
+## Puts what is on its way back at its place at once.
+func _send_back() -> void:
 	if _back_id >= 0: canvas.preview_inspect(_back_id, _back_center, _back_turn, 0.0)
+	if not _back_box.is_empty(): canvas.preview_box_inspect(_back_box, _back_center, _back_turn, 0.0)
 	_back_id = -1
+	_back_box = ""
 
 
-## Moves the node by a hand with it, and the one going back, each frame; lets the first go when it is no
-## longer the one selected, or nothing inspects any more.
+## Moves the node or the box by a hand with it, and the one going back, each frame; lets the first go when it
+## is gone, another block is selected, or nothing inspects any more.
 func _update_inspect(delta: float) -> void:
-	if _inspect_id >= 0 and (not _inspects() or _selected_blocks != [_inspect_id] or not canvas.has_block(_inspect_id) or not _inspect_pointer.hand.get_has_tracking_data()):
-		_end_inspect()
-	if _back_id >= 0:
+	if _inspecting():
+		var there := _selected_blocks == [_inspect_id] and canvas.has_block(_inspect_id) if _inspect_box.is_empty() \
+				else _selected_blocks.is_empty() and canvas.get_boxes().has_box(_inspect_box)
+		if not there or not _inspects() or not _inspect_pointer.hand.get_has_tracking_data(): _end_inspect()
+	if _back_id >= 0 or not _back_box.is_empty():
 		# Taken in a grip on its way, it is the grip's.
 		for pointer: Pointer in _pointers:
-			if pointer.held == canvas and pointer.block == _back_id: _back_id = -1
-	if _back_id >= 0:
+			if pointer.held != canvas: continue
+			if _back_id >= 0 and pointer.block == _back_id: _back_id = -1
+			if not _back_box.is_empty() and pointer.box == _back_box: _back_box = ""
+	if _back_id >= 0 or not _back_box.is_empty():
 		_back_amount = maxf(0.0, _back_amount - delta / INSPECT_FLY)
-		canvas.preview_inspect(_back_id, _back_center, _back_turn, _back_amount)
-		if _back_amount <= 0.0: _back_id = -1
-	if _inspect_id < 0: return
+		if _back_amount <= 0.0: _send_back()
+		elif _back_id >= 0: canvas.preview_inspect(_back_id, _back_center, _back_turn, _back_amount)
+		else: canvas.preview_box_inspect(_back_box, _back_center, _back_turn, _back_amount)
+	if not _inspecting(): return
 	var hand := _inspect_pointer.hand
 	_inspect_amount = minf(1.0, _inspect_amount + delta / INSPECT_FLY)
 	_inspect_center = hand.global_position - hand.global_basis.z.normalized() * INSPECT_REACH
-	canvas.preview_inspect(_inspect_id, _inspect_center, _inspect_turn, _inspect_amount)
+	if _inspect_box.is_empty(): canvas.preview_inspect(_inspect_id, _inspect_center, _inspect_turn, _inspect_amount)
+	else: canvas.preview_box_inspect(_inspect_box, _inspect_center, _inspect_turn, _inspect_amount)
+
+
+## Node inspect: the grip of the hand something is by takes it as it stands there, turned as it is, and
+## carries it as any held node or box; let go, it stays where it is carried to.
+func _carry_inspected(pointer: Pointer) -> void:
+	for other: Pointer in _pointers:
+		if other.held != null: return
+	var id := _inspect_id
+	var variable := _inspect_box
+	var center := _inspect_center
+	var turn := _inspect_turn
+	# Its place first: the hold starts from it, and a cancel returns to it.
+	if variable.is_empty(): canvas.preview_inspect(id, center, turn, 0.0)
+	else: canvas.preview_box_inspect(variable, center, turn, 0.0)
+	_inspect_id = -1
+	_inspect_box = ""
+	_inspect_pointer = null
+	_start_hold(pointer, canvas, id, center, false, variable)
+	if pointer.held == null: return
+	# By its middle, with the turn the other hand gave it.
+	pointer.grab_point = Vector3.ZERO
+	if variable.is_empty() and _grabs_as_object(): pointer.grab_basis = turn.orthonormalized().inverse() * pointer.grab_basis
+
+
+## Node inspect: [param pointer]'s trigger went down on a variable's box. The ray taken off it with the
+## trigger held, a wire is drawn from it, which letting the trigger go ends; let go on it, the box comes to
+## the hand; the grip carries it.
+func _update_box_press(pointer: Pointer) -> void:
+	var hand := pointer.hand
+	var variable := pointer.box_press
+	if not hand.is_free_for(self) or not hand.get_has_tracking_data() or not _workspace.visible or not canvas.get_boxes().has_box(variable):
+		pointer.box_press = ""
+		if hand.get_claimant() == self: hand.unclaim(self)
+		return
+	var origin := hand.global_position
+	var direction := -hand.global_basis.z.normalized()
+	var hit := canvas.intersect_ray(origin, direction, 5.0)
+	var on := hit >= 0 and canvas.get_hit_box() and canvas.get_boxes().get_hit_name() == variable
+	hand.claim(self)
+	hand.show_ray(hit if hit >= 0 else 0.8, hit >= 0)
+	pointer.focus_box = variable
+	if hand.grip_pressed:
+		pointer.box_press = ""
+		_start_hold(pointer, canvas, -1, origin + direction * (hit if on else 0.5), false, variable)
+	elif not hand.trigger_held:
+		pointer.box_press = ""
+		_begin_box_inspect(pointer, variable)
+	elif not on and direction.angle_to(pointer.box_press_point - origin) > BOX_DRAG_ANGLE:
+		pointer.box_press = ""
+		_start_box_link(pointer, variable)
+		# Let go, it ends the wire where the ray is, whatever Wire draw is.
+		pointer.wire_drag = true
+		_message("Let the trigger go on the input that reads it.")
+
+
+## Starts a wire from the box of [param variable] in [param pointer]'s hand.
+func _start_box_link(pointer: Pointer, variable: String) -> void:
+	cancel_connection()
+	_link_kind = XREBlueprintCanvas.VARIABLE
+	_link_box = variable
+	_link_hand = pointer.hand
 
 
 ## The angle of [param pointer]'s hand about its column's axis, in the canvas's space.
@@ -3161,12 +3265,18 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 		pointer.swallow = false
 		if hand.get_claimant() == self: hand.unclaim(self)
 	if pointer == _inspect_pointer:
-		# Its trigger lets the node go; nothing else of the graph's is under its ray.
+		# Its trigger lets it go, its grip takes it to carry; nothing else of the graph's is under its ray.
 		if not hand.is_free_for(self): return
-		if hand.trigger_pressed: select_block(-1)
+		if hand.trigger_pressed:
+			if _inspect_box.is_empty(): select_block(-1)
+			else: _end_inspect()
+		elif hand.grip_pressed and hand.get_has_tracking_data(): _carry_inspected(pointer)
 		else:
 			hand.claim(self)
 			hand.hide_ray()
+		return
+	if not pointer.box_press.is_empty():
+		_update_box_press(pointer)
 		return
 	if pointer.bend_edge >= 0:
 		_update_bend(pointer)
@@ -3685,7 +3795,7 @@ func _takes_pointer(hand: XREHand, origin: Vector3, direction: Vector3, distance
 	if _keyboard.is_shown() and _keyboard.intersect_ray(origin, direction, INF) >= 0: return true
 	if hand.grip_pressed and touch_block(hand) >= 0: return true
 	for pointer: Pointer in _pointers:
-		if pointer.hand == hand and (pointer.carried != null or not pointer.pull.is_empty() or not pointer.token_key.is_empty() or not pointer.token_box.is_empty()): return true
+		if pointer.hand == hand and (pointer.carried != null or not pointer.pull.is_empty() or not pointer.token_key.is_empty() or not pointer.token_box.is_empty() or not pointer.box_press.is_empty()): return true
 	# The grip on a plate of the Functions window takes a call out, not the window (D-148).
 	if _workspace.visible and hand.grip_pressed and not _plate_under(origin, direction).is_empty(): return true
 	if on_top: return false
@@ -3902,7 +4012,7 @@ func _feature_changed(key: StringName) -> void:
 func _holds_graph() -> bool:
 	if _pending_id >= 0: return true
 	for pointer: Pointer in _pointers:
-		if pointer.held != null or pointer.bend_edge >= 0 or pointer.carried != null or not pointer.pull.is_empty() or not pointer.token_key.is_empty(): return true
+		if pointer.held != null or pointer.bend_edge >= 0 or pointer.carried != null or not pointer.pull.is_empty() or not pointer.token_key.is_empty() or not pointer.box_press.is_empty(): return true
 	return false
 
 
@@ -6374,6 +6484,7 @@ func _drop_carried(pointer: Pointer, target: Dictionary) -> void:
 func _drop_tokens(pointer: Pointer) -> void:
 	if pointer.arrow_axis >= 0: pointer.hand.unclaim_stick(self)
 	pointer.arrow_axis = -1
+	pointer.box_press = ""
 	_token_editor.close()
 	if not pointer.token_key.is_empty() or not pointer.token_box.is_empty(): _end_turn(pointer, false)
 	if pointer.carried != null:
@@ -6449,11 +6560,16 @@ func _point_at_box(pointer: Pointer, origin: Vector3, direction: Vector3, hit: f
 			if _pending_id >= 0 and _pending_input and _sets_target(_pending_id, _pending_port): _set_writes_variable(_pending_id, variable)
 			elif _pending_id >= 0 and _pending_input: _wire_box_to_port(variable, _pending_id, _pending_port)
 			elif _link_kind == XREBlueprintCanvas.VARIABLE and _link_block >= 0: _wire_variable(_link_block, variable)
-			else:
+			elif _inspects() and _link_kind == XREBlueprintCanvas.VARIABLE and _link_hand == hand and _link_box == variable:
+				# Let go on its own box, a wire from it is taken back.
 				cancel_connection()
-				_link_kind = XREBlueprintCanvas.VARIABLE
-				_link_box = variable
-				_link_hand = hand
+			elif _inspects():
+				# Node inspect To hand: a click brings the box to the hand, a drag off it draws a wire.
+				cancel_connection()
+				pointer.box_press = variable
+				pointer.box_press_point = origin + direction * hit
+			else:
+				_start_box_link(pointer, variable)
 				_message("Press trigger on the Variable of a Get or Set Variable.")
 
 
