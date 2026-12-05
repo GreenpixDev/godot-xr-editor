@@ -4440,6 +4440,11 @@ func _scale_ports() -> void:
 			if card.ports[index].scale.is_equal_approx(scale): continue
 			card.ports[index].scale = scale
 			grown = true
+		if card.riser != null and card.riser.connectors:
+			for pin: XREBlueprintRiser.Pin in card.riser.pins:
+				if pin.index < 0: continue
+				var key := Vector2i(card.id, pin.index if pin.input else card.inputs.size() + pin.index)
+				grown = XRERiserConnectors.light_tag(pin, key == _port_right or key == _port_left) or grown
 		if grown: _merge_card(card)
 	# An input's × shows while the ray is on its port (D-137).
 	_show_pins()

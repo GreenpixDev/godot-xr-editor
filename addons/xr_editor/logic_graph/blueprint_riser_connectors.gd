@@ -65,6 +65,8 @@ const STEM_COLOR := Color("6b7488")
 ## The tag's plate: corners, the border in the type's colour, the fill, the value's pill and its inset.
 const TAG_CORNER := 0.003
 const TAG_BORDER := 0.0009
+## The outline round a tag whose port a ray is on.
+const LIT_BORDER := 0.0018
 const TAG_FILL := Color(0.063, 0.075, 0.106, 0.96)
 const VALUE_PILL := Color("2c3342")
 const PILL_INSET := 0.0016
@@ -185,6 +187,24 @@ static func add_tag(root: Node3D, name: String, value: String, color: Color, ste
 		_tag_text(board, value, left + named + room * 0.5, XREBlueprintCanvas.MEMBER_COLOR).name = "Value"
 	board.set_meta(&"size", Vector2(width, TAG_HEIGHT))
 	return tag
+
+
+## A white outline round [param pin]'s tag while a ray is on its port, so that it shows which connector the
+## ray has (the author, 2026-12-05). Returns whether anything changed.
+static func light_tag(pin: XREBlueprintRiser.Pin, lit: bool) -> bool:
+	var board := pin.flag.get_node_or_null(^"Board") as Node3D if pin.flag != null else null
+	if board == null: return false
+	var outline := board.get_node_or_null(^"Lit") as Node3D
+	if outline != null:
+		if outline.visible == lit: return false
+		outline.visible = lit
+		return true
+	if not lit: return false
+	var size: Vector2 = board.get_meta(&"size")
+	outline = XRERig.create_vr_mesh(_frame(Rect2(-size * 0.5, size).grow(LIT_BORDER), TAG_CORNER + LIT_BORDER, LIT_BORDER), XRERiserTags.material(Color.WHITE))
+	outline.name = "Lit"
+	board.add_child(outline)
+	return true
 
 
 static func _tag_text(board: Node3D, text: String, x: float, color: Color) -> Label3D:

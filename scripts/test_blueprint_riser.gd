@@ -180,6 +180,7 @@ func _test_connectors() -> void:
 	_check(ends, "Connectors: inputs are sockets over the top end, outputs plugs under the bottom one")
 	_check(inside and apart, "every connector stays on its end, none nearer than 23.5 mm")
 	_check(tagged >= 2, "Branch's outlets keep their tee and wear tags: %d" % tagged)
+	_test_tag_light()
 	var die := _card(id)
 	var a := _pin(die, true, 0)
 	var b := _pin(die, true, 1)
@@ -332,6 +333,21 @@ func _test_tag_merge(card: XREBlueprintCanvas.Card, valued: XREBlueprintRiser.Pi
 	_check(stale == 1 and fresh, "a value changed while held merges its tag again: %d stale" % stale)
 	_canvas.call("_settle")
 	_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "the hold over, the card takes its tags back")
+
+
+## A ray on a connector outlines its tag in white; off it, the outline goes.
+func _test_tag_light() -> void:
+	for card: XREBlueprintCanvas.Card in _cards():
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.flag == null or pin.index < 0: continue
+			var board := pin.flag.get_node(^"Board") as Node3D
+			_canvas.hover_actions(card.id, false, false, true, pin.index, pin.input)
+			var outline := board.get_node_or_null(^"Lit") as Node3D
+			_check(outline != null and outline.visible, "a ray on a connector outlines its tag")
+			_canvas.hover_actions(-1, false, false, true)
+			_check(outline != null and not outline.visible, "and off it, no outline")
+			return
+	_check(false, "a connector with a tag")
 
 
 func _pin(card: XREBlueprintCanvas.Card, input: bool, index: int) -> XREBlueprintRiser.Pin:
