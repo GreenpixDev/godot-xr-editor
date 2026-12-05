@@ -191,7 +191,11 @@
 | Port value (при Connectors) | Parts and tags · Tags only | п. 11, D-186 |
 | Parts behind (при Parts and tags) | Flush · Long necks | п. 11, D-186 |
 | Node height | Stretch · Fixed | п. 11, D-188 |
-| Stretch (при Node height Stretch и Node grab As object) | Both ways · Pulled end | п. 11, D-188 |
+| Node sides | Stretch · Fixed | D-189 |
+| Stretch (при Node grab As object) | Both ways · Pulled end | п. 11, D-188, D-189 |
+| Turn grid | Off · 45° · 22.5° | D-190 |
+| Box wires (при Variables = Boxes) | From centre · Pins | D-190 |
+| Delete icons (группа Blocks, без `requires`) | Shown · Hidden | D-190 |
 | Name overflow | Icon only · Ellipsis | п. 11, D-188 |
 | Name facing | After 45° · On faces | п. 11, D-188 |
 | Name tip | Auto · At ray · Over node | п. 11, D-188 |
