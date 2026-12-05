@@ -828,7 +828,7 @@ func _shot_stretch(head: Vector3) -> void:
 func _shot_feedback(head: Vector3) -> void:
 	var features := _document.features
 	var keys: Array[StringName] = XREFeatureSettings.get_keys(XREFeatureSettings.Category.EDITOR, &"riser")
-	keys.append(XREFeatureSettings.VARIABLE_INPUT)
+	keys.append_array([XREFeatureSettings.VARIABLE_INPUT, XREFeatureSettings.DELETE_ICONS, XREFeatureSettings.CARD_PLUS])
 	var before: Array[StringName] = []
 	for key: StringName in keys: before.append(features.get_value(key))
 	for key: StringName in keys: features.set_value(key, XREFeatureSettings.get_default(key), false)
@@ -873,6 +873,40 @@ func _shot_feedback(head: Vector3) -> void:
 		await _frames(4)
 		await _close_end(chosen, "54_exec_top", 1.0)
 		await _close_end(chosen, "54_exec_bottom", -1.0)
+		# The ray on a tagged connector: its tag outlined. Then the ray on the node with Delete icons Shown and Hidden.
+		var near := (_riser_card(chosen).node.global_basis.z.normalized() + side * 0.35 + Vector3.UP * 0.45).normalized()
+		# The controller itself is aimed: the service hovers what its ray hits, over any hover set by hand.
+		for pin: XREBlueprintRiser.Pin in _riser_card(chosen).riser.pins:
+			if pin.flag == null or pin.index < 0: continue
+			var card := _riser_card(chosen)
+			var port := canvas.to_global(canvas.call("_port_position", card, pin.index, pin.input) as Vector3)
+			_aim(port, (near + card.node.global_basis.y.normalized() * (1.0 if pin.input else -1.0)).normalized())
+			await _frames(12)
+			var lit := pin.flag.get_node_or_null(^"Board/Lit") as Node3D
+			print("shot_blueprint_vr: tag lit under the ray: %s" % (lit != null and lit.visible))
+			await _shot_node(chosen, "56_tag_lit", near, 0.26)
+			break
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		for value: StringName in XREFeatureSettings.get_values(XREFeatureSettings.DELETE_ICONS):
+			features.set_value(XREFeatureSettings.DELETE_ICONS, value, false)
+			await _frames(12)
+			var node := _riser_card(chosen).node
+			_aim(node.global_position, node.global_basis.z.normalized())
+			await _frames(12)
+			await _shot_node(chosen, "57_delete_%s" % value, near, 0.34)
+			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		features.set_value(XREFeatureSettings.DELETE_ICONS, XREFeatureSettings.SHOWN, false)
+		# The same hover with Focus On, to compare with Front, which draws the node's parts without the depth test.
+		var focus := features.get_value(XREFeatureSettings.FOCUS)
+		features.set_value(XREFeatureSettings.FOCUS, XREFeatureSettings.ON, false)
+		await _frames(12)
+		var hovered := _riser_card(chosen).node
+		_aim(hovered.global_position, hovered.global_basis.z.normalized())
+		await _frames(12)
+		await _shot_node(chosen, "58_hover_focus_on", near, 0.34)
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		features.set_value(XREFeatureSettings.FOCUS, focus, false)
+		await _frames(12)
 	var loop := _riser_card(each)
 	if loop != null:
 		var facing := loop.node.global_basis.z.normalized()
