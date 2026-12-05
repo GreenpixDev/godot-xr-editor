@@ -1282,6 +1282,16 @@ func _test_widen(doc: XREBlueprintDocument) -> void:
 	_canvas.preview_widen(id, Vector2.ZERO, card.node.global_position)
 	var held := _canvas.pin_spot(id, 0, true)
 	_check(absf(held.x - XRERiserEnds.limit(XREBlueprintRiser.WIDTH)) < 0.0001, "narrowed, the end holds it: %s" % held)
+	# Frames without a preview settle the held nodes; the stretched one's tags keep their text on their plates.
+	_canvas.call("_settle")
+	var alone := 0
+	var texts := 0
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.flag == null: continue
+		for label: Node in pin.flag.get_node(^"Board").find_children("*", "Label3D", false, false):
+			texts += 1
+			if (label as Label3D).layers != 0: alone += 1
+	_check(texts > 0 and alone == 0, "a stretched node's tags merge their text with their plates: %d of %d drawn alone" % [alone, texts])
 	_canvas.preview_transform(id, before)
 	_check(_canvas.pin_spot(id, 0, true).distance_to(far) < 0.0002, "and the cancelled hold gives it its place back: %s" % _canvas.pin_spot(id, 0, true))
 	doc.undo()

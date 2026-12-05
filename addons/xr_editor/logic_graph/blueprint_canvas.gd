@@ -6082,13 +6082,14 @@ func _merge_card(card: Card) -> void:
 			for port: MeshInstance3D in card.ports:
 				if port != null: parts.append(port)
 			card.merge.set_parts(parts)
-	# A held node's tags are merged each by itself (D-186): its pins draw alone, but a label can't turn to the
-	# eye. Before the labels are given out, as these give theirs back.
-	var tags: Array[Node3D] = []
-	if loose and card.level == 0: tags = _tag_boards(card)
-	card.merge.set_boards(tags)
 	# A stretched node's body and faces move every frame: all draw themselves, its tags still turn to the eye.
 	var stretching := card.id == _stretching
+	# A held or stretched node's tags are merged each by itself (D-186): its pins draw alone, but a label can't
+	# turn to the eye, nor stand as near it as the plate under it. Before the labels are given out, as these
+	# give theirs back.
+	var tags: Array[Node3D] = []
+	if (loose or stretching) and card.level == 0: tags = _tag_boards(card)
+	card.merge.set_boards(tags)
 	if _merge_whole:
 		_merge_parts.clear()
 		if not stretching: _flat_parts(card.node, _merge_parts, loose)

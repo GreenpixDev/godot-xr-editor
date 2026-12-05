@@ -820,6 +820,85 @@ func _shot_stretch(head: Vector3) -> void:
 	await _frames(4)
 
 
+## XRE_SHOT_ONLY=feedback: what the author's headset notes of 2026-12-05 changed, on the open graph with
+## connectors, Tags only and Variables as boxes — the node with the longest name widened until a face shows it,
+## wider and deeper; a For Each added and widened, its loop with its side; a wired node on its side under the
+## ray, its tags clear and its plus and trash upright; the ends of that node, its execution sockets and pins;
+## the variable boxes with their wires. The settings back at the end.
+func _shot_feedback(head: Vector3) -> void:
+	var features := _document.features
+	var keys: Array[StringName] = XREFeatureSettings.get_keys(XREFeatureSettings.Category.EDITOR, &"riser")
+	keys.append(XREFeatureSettings.VARIABLE_INPUT)
+	var before: Array[StringName] = []
+	for key: StringName in keys: before.append(features.get_value(key))
+	for key: StringName in keys: features.set_value(key, XREFeatureSettings.get_default(key), false)
+	features.set_value(XREFeatureSettings.GRAPH_SPACE, XREFeatureSettings.RISER, false)
+	features.set_value(XREFeatureSettings.RISER_PORTS, XREFeatureSettings.CONNECTORS, false)
+	features.set_value(XREFeatureSettings.PORT_VALUE, XREFeatureSettings.TAGS_ONLY, false)
+	features.set_value(XREFeatureSettings.VARIABLE_INPUT, XREFeatureSettings.BOXES, false)
+	_service.blueprint.add_block("for_each", Vector2(1500, 1100))
+	var each := int(_service.blueprint.graph.nodes.back()["id"])
+	await _frames(12)
+	var canvas := _service.canvas
+	var chosen := _longest_name()
+	if chosen >= 0:
+		var front := head - _riser_card(chosen).node.global_position
+		front.y = 0.0
+		front = front.normalized() if not front.is_zero_approx() else Vector3.BACK
+		var side := Vector3.UP.cross(front)
+		var home := _riser_card(chosen).node.transform
+		print("shot_blueprint_vr: widening '%s'" % _riser_card(chosen).riser.full)
+		await _shot_node(chosen, "52_sides_a_standard", (front + side * 0.5).normalized(), 0.42)
+		var wide := 0.0
+		var own := _riser_card(chosen).node.global_basis.z.normalized()
+		while wide < canvas.widen_limit(chosen) and not _riser_card(chosen).riser.looks.faces[0].name.visible:
+			wide += 0.004
+			canvas.preview_widen(chosen, Vector2(wide, 0.0), _riser_card(chosen).node.global_position)
+		print("shot_blueprint_vr: the name fits %d mm wider" % roundi(wide * 1000.0))
+		await _shot_node(chosen, "52_sides_b_wider", (own + side * 0.4).normalized(), 0.42)
+		canvas.preview_widen(chosen, Vector2(wide, 0.05), _riser_card(chosen).node.global_position)
+		await _shot_node(chosen, "52_sides_c_deeper", (own + side * 0.8 + Vector3.UP * 0.7).normalized(), 0.45)
+		await _close_end(chosen, "52_sides_d_top", 1.0)
+		canvas.preview_transform(chosen, home)
+		canvas.end_stretch()
+		# On its side across the view, under the ray: the tags clear of it and over the arrows, the buttons upright.
+		canvas.keep_turn(chosen, Basis(front, PI * 0.5), true)
+		canvas.update_wires()
+		await _frames(4)
+		_aim(_riser_card(chosen).node.global_position, front)
+		await _shot_node(chosen, "53_side_a_front", front, 0.42)
+		await _shot_node(chosen, "53_side_b_slant", (front + side * 0.7 + Vector3.UP * 0.3).normalized(), 0.45)
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		canvas.preview_transform(chosen, home)
+		await _frames(4)
+		await _close_end(chosen, "54_exec_top", 1.0)
+		await _close_end(chosen, "54_exec_bottom", -1.0)
+	var loop := _riser_card(each)
+	if loop != null:
+		var facing := loop.node.global_basis.z.normalized()
+		await _shot_node(each, "52_loop_a_standard", facing, 0.4)
+		canvas.preview_widen(each, Vector2(0.07, 0.04), loop.node.global_position)
+		await _shot_node(each, "52_loop_b_widened", (facing + Vector3.UP * 0.35).normalized(), 0.45)
+		canvas.preview_transform(each, loop.node.transform)
+		canvas.end_stretch()
+	var boxes := canvas.get_boxes()
+	var shown := 0
+	for variable: Dictionary in _service.blueprint.graph.variables:
+		var name := str(variable.get("name", ""))
+		if shown >= 2 or not boxes.has_box(name): continue
+		var at := canvas.to_global(boxes.box_point(name))
+		var toward := head - at
+		toward.y = 0.0
+		toward = toward.normalized() if not toward.is_zero_approx() else Vector3.BACK
+		_look(at + toward * 0.45 + Vector3.UP * 0.12, at)
+		await _shot("55_box_%d" % shown)
+		shown += 1
+	_look(head, canvas.global_position)
+	await _shot("55_graph")
+	for index: int in keys.size(): features.set_value(keys[index], before[index], false)
+	await _frames(4)
+
+
 ## A stretchable node of the open graph with pipes of its own (Branch, Sequence, Switch, For Each), -1 for none.
 func _fitted_node() -> int:
 	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
@@ -1083,10 +1162,11 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors", "stretch"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors", "stretch", "feedback"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
 			"riser": await _shot_riser(head)
 			"stretch": await _shot_stretch(head)
+			"feedback": await _shot_feedback(head)
 			"connectors": await _shot_connectors(head)
 			"pins": await _shot_pins()
 			"probe": await _shot_probe(head, host)
