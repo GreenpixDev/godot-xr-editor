@@ -766,6 +766,8 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 				var ring := _part(pin.root, _mesh(&"ring", 0.0), TRUE_COLOR if index == exec_outs[0] else FALSE_COLOR, Vector3(0, 0, TEE_ARM * 0.64), Basis.IDENTITY)
 				ring.scale = Vector3.ONE * 1.12
 			var named := not parts.operator and not name.is_empty() and not (pin.exec and name in ["In", "Then", "Out", "Exec"])
+			# Connectors: an output's plug tells a result by itself (the author, 2026-12-05).
+			if options.connectors and not input and name == "Result": named = false
 			if not options.connectors:
 				if named: pin.flag = _add_flag(pin.root, name)
 			elif kind != "value" and (named or tagged):

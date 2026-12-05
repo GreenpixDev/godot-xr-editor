@@ -5,7 +5,8 @@ extends RefCounted
 ## inputs are sockets on its top end and its outputs plugs under its bottom one, anywhere on the end
 ## ([XRERiserEnds]). With Port value Parts and tags a value is a card's token plugged upright into its
 ## socket, in the node's axes; a port's name is a tag on a stem over or under it, the further back its
-## connector the further from the node. With Tags only the value is in the tag. A connector's pin
+## connector the further from the node. With Tags only the value is in the tag. An execution's connectors
+## are a socket and a plug as a value's, white (the author, 2026-12-05). A connector's pin
 ## ([XREBlueprintRiser.Pin]) is a node at its place on the end; [method lay] places a whole end, since
 ## the parts' necks and the tags' heights follow from all its connectors. Sizes in meters, the mockup's.
 
@@ -27,15 +28,13 @@ const ROD_FROM := 0.002
 const ROD_TO := 0.012
 const PLUG_SHAPE := 0.0062
 const PLUG_SHAPE_AT := 0.0155
-## An execution's flange, as thick as the fittings' ([constant XREBlueprintRiser.FLANGE_RADIUS]).
-const FLANGE_HEIGHT := 0.006
-## Where a wire ends over a socket, under a plug and at a flange.
+## Where a wire ends over a socket and under a plug; an execution's, in its ring and at its pin's end.
 const IN_POINT := 0.012
 const OUT_POINT := 0.02
-const EXEC_POINT := 0.007
-## The white ring of a pinned connector: its radius (a flange's), its tube's, its height off the end.
+const EXEC_IN_POINT := 0.007
+const EXEC_OUT_POINT := ROD_TO
+## The white ring of a pinned connector: its radius, its tube's, its height off the end.
 const LOCK_RADIUS := 0.012
-const LOCK_FLANGE := 0.0145
 const LOCK_TUBE := 0.0012
 const LOCK_AT := 0.0008
 ## A value's part: its tip in the socket, the stop on it, the neck and the token turned upright above.
@@ -92,27 +91,25 @@ const BREAK_TAG := Vector2(0.035, 0.018)
 static var _meshes: Dictionary = {}
 
 
-## A connector's meshes for [param pin] on its root, its port in [param color]: a flange for an execution,
-## else a socket of an input, [param filled] by a part or not, or a plug of an output. Gives the pin its
+## A connector's meshes for [param pin] on its root, its port in [param color]: a socket of an input,
+## [param filled] by a part or not, or a plug of an output; an execution's with no shape in the socket, its
+## plug a bare pin. Gives the pin its
 ## stem, its shape (the card's port, which a hover scales) and its lock ring.
 static func add_connector(pin: XREBlueprintRiser.Pin, color: Color, shapes: bool, filled: bool) -> void:
 	var out := 1.0 if pin.input else -1.0
 	var port: MeshInstance3D
-	if pin.exec:
-		port = _solid(pin.root, XREBlueprintRiser.cylinder(XREBlueprintRiser.FLANGE_RADIUS, XREBlueprintRiser.FLANGE_RADIUS, FLANGE_HEIGHT), XREBlueprintRiser.PIPE_COLOR, Vector3(0, out * FLANGE_HEIGHT * 0.5, 0))
-		pin.stem = port
-	elif pin.input:
+	if pin.input:
 		pin.stem = _solid(pin.root, XREBlueprintRiser.cylinder(BOSS_TOP, BOSS_BOTTOM, BOSS_HEIGHT), BOSS_COLOR, Vector3(0, BOSS_HEIGHT * 0.5, 0))
 		port = _solid(pin.root, XREBlueprintRiser.torus(RING_RADIUS, RING_TUBE), color, Vector3(0, RING_AT, 0))
-		if not filled: _solid(pin.root, XREBlueprintRiser.port_mesh(pin.type, shapes, SOCKET_SHAPE), color, Vector3(0, SOCKET_SHAPE_AT, 0)).name = "Shape"
+		if not filled and not pin.exec: _solid(pin.root, XREBlueprintRiser.port_mesh(pin.type, shapes, SOCKET_SHAPE), color, Vector3(0, SOCKET_SHAPE_AT, 0)).name = "Shape"
 	else:
 		pin.stem = _solid(pin.root, XREBlueprintRiser.cylinder(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT), XREBlueprintRiser.METAL, Vector3(0, -DISC_HEIGHT * 0.5, 0))
-		_solid(pin.root, XREBlueprintRiser.cylinder(ROD_RADIUS, ROD_RADIUS, ROD_TO - ROD_FROM), color, Vector3(0, -(ROD_FROM + ROD_TO) * 0.5, 0))
-		port = _solid(pin.root, XREBlueprintRiser.port_mesh(pin.type, shapes, PLUG_SHAPE), color, Vector3(0, -PLUG_SHAPE_AT, 0))
+		var rod := _solid(pin.root, XREBlueprintRiser.cylinder(ROD_RADIUS, ROD_RADIUS, ROD_TO - ROD_FROM), color, Vector3(0, -(ROD_FROM + ROD_TO) * 0.5, 0))
+		port = rod if pin.exec else _solid(pin.root, XREBlueprintRiser.port_mesh(pin.type, shapes, PLUG_SHAPE), color, Vector3(0, -PLUG_SHAPE_AT, 0))
 	pin.stem.name = "Stem"
 	port.name = "Port"
 	pin.shape = port
-	pin.ring = _solid(pin.root, XREBlueprintRiser.torus(LOCK_FLANGE if pin.exec else LOCK_RADIUS, LOCK_TUBE), Color.WHITE, Vector3(0, out * LOCK_AT, 0))
+	pin.ring = _solid(pin.root, XREBlueprintRiser.torus(LOCK_RADIUS, LOCK_TUBE), Color.WHITE, Vector3(0, out * LOCK_AT, 0))
 	pin.ring.name = "Pinned"
 
 
@@ -296,7 +293,7 @@ static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, i
 		_lay_socket(pin, place.origin, up)
 		pin.ring.visible = pin.pinned
 		var point := IN_POINT if input else OUT_POINT
-		if pin.exec: point = EXEC_POINT
+		if pin.exec: point = EXEC_IN_POINT if input else EXEC_OUT_POINT
 		var at := place.origin + Vector3(0, out * point, 0)
 		# The Variable's pin is no port: its socket takes its place.
 		if pin.index < 0:

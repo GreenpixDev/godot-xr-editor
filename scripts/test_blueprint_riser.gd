@@ -180,6 +180,7 @@ func _test_connectors() -> void:
 	_check(ends, "Connectors: inputs are sockets over the top end, outputs plugs under the bottom one")
 	_check(inside and apart, "every connector stays on its end, none nearer than 23.5 mm")
 	_check(tagged >= 2, "Branch's outlets keep their tee and wear tags: %d" % tagged)
+	_test_plugs(doc)
 	_test_tag_light()
 	_test_tags_on_side()
 	var die := _card(id)
@@ -334,6 +335,33 @@ func _test_tag_merge(card: XREBlueprintCanvas.Card, valued: XREBlueprintRiser.Pi
 	_check(stale == 1 and fresh, "a value changed while held merges its tag again: %d stale" % stale)
 	_canvas.call("_settle")
 	_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "the hold over, the card takes its tags back")
+
+
+## An execution's input is a dark socket with a white ring, its output a metal base with a white pin under it;
+## an output named Result wears no tag.
+func _test_plugs(doc: XREBlueprintDocument) -> void:
+	var sockets := 0
+	var plugs := 0
+	var results := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		var outputs := doc.graph.ports(doc.graph.find_node(card.id), false)
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.mode != XREBlueprintRiser.Mode.CONNECTOR or pin.index < 0: continue
+			if not pin.input and str((outputs[pin.index] as Array)[0]) == "Result":
+				results += 1
+				_check(pin.flag == null, "an output named Result wears no tag")
+			if not pin.exec: continue
+			var stem := (pin.stem as MeshInstance3D).mesh as CylinderMesh
+			var port := pin.shape as MeshInstance3D
+			if pin.input:
+				sockets += 1
+				_check(is_equal_approx(stem.bottom_radius, XRERiserConnectors.BOSS_BOTTOM) and port.mesh is TorusMesh and pin.root.get_node_or_null(^"Shape") == null,
+						"an execution's input is a socket with a ring")
+			else:
+				plugs += 1
+				_check(is_equal_approx(stem.bottom_radius, XRERiserConnectors.DISC_RADIUS) and port.mesh is CylinderMesh and port.position.y < stem.height * -0.5,
+						"an execution's output is a base with a pin under it")
+	_check(sockets > 0 and plugs > 0, "the graph has executions in and out: %d, %d (results %d)" % [sockets, plugs, results])
 
 
 ## A node laid on its side: its connectors' tags stand past their ends by half their width, one over another
