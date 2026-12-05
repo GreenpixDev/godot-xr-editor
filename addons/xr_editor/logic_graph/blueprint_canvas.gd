@@ -3683,12 +3683,14 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 	_orient(card)
 	if card.riser != null:
 		if _stretching == id: end_stretch()
-		if not _keeps_size(card):
+		var resized := not _keeps_size(card)
+		if resized:
 			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch, card.riser.kept_widen)
 			if _loose.has(id): _loose[id] = false
 		_lay_held([id])
 		_face_riser(card)
-		XREBlueprintFocus.lay_cover(card.node)
+		# Only as it takes a size back: this runs every frame of a hold.
+		if resized: XREBlueprintFocus.lay_cover(card.node)
 	update_wires()
 
 
