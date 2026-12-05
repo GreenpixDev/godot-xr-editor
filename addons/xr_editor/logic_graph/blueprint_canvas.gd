@@ -295,6 +295,8 @@ const END_STEP := 0.001
 const END_STEEP := 0.35
 const PIPE_ARROW := 1.5
 const RISER_DATA_ARROW := 0.6
+## How far a Riser node leans anew, in radians, before its connectors' tags are laid again.
+const RELEAN := 0.02
 const RISER_WIRE_RADIUS := 0.0016
 ## A wire's radius in Graph space Cards: [code]RADIUS[/code] of graph_wire.h.
 const WIRE_RADIUS := 0.0022
@@ -1951,11 +1953,18 @@ func end_stretch() -> void:
 	_merge_card(card)
 
 
-## Stands [param card]'s plus and trash upright over it as it is turned now, and turns its faces as its
-## orientation asks (Name facing After 45°, D-188), merging it again if anything moved.
+## Stands [param card]'s plus and trash upright over it as it is turned now, lays its connectors' tags for
+## its lean, and turns its faces as its orientation asks (Name facing After 45°, D-188), merging it again if
+## anything moved.
 func _face_riser(card: Card) -> void:
 	if card.riser == null: return
-	var moved := XREBlueprintRiser.lay_buttons(card, card.riser)
+	var moved := false
+	if card.riser.connectors:
+		var up := XRERiserConnectors.world_up(card)
+		if up.angle_to(card.riser.leaned) > RELEAN:
+			card.riser.leaned = up
+			for side: int in 2: moved = XRERiserConnectors.lay(card, card.riser, side == 1) or moved
+	moved = XREBlueprintRiser.lay_buttons(card, card.riser) or moved
 	var world := card.node.global_basis if card.node.is_inside_tree() else card.node.basis
 	if card.riser.looks == null or not card.riser.looks.lay((world.inverse() * Vector3.UP).normalized()):
 		if moved: _merge_if_changed(card)

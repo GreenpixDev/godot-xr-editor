@@ -67,6 +67,11 @@ const TAG_CORNER := 0.003
 const TAG_BORDER := 0.0009
 ## The outline round a tag whose port a ray is on.
 const LIT_BORDER := 0.0018
+## A node on its side: from the lean (the sine of its axis off the vertical) its tags start to stand in
+## the world's vertical, and the lean they fully do; the gap past the end they keep then.
+const LEAN_FROM := 0.35
+const LEAN_TO := 0.8
+const FLAT_GAP := 0.008
 const TAG_FILL := Color(0.063, 0.075, 0.106, 0.96)
 const VALUE_PILL := Color("2c3342")
 const PILL_INSET := 0.0016
@@ -264,6 +269,14 @@ static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, i
 	for pin: XREBlueprintRiser.Pin in tagged:
 		heights[pin] = reached + TAG_HEIGHT * 0.5
 		reached += TAG_STEP
+	# A node on its side: the tags, wide along its axis then, stand one over another in the world's
+	# vertical, each past the end by half its width.
+	var up := world_up(card)
+	var level := Vector2(up.x, up.z).length()
+	var flat := smoothstep(LEAN_FROM, LEAN_TO, level)
+	var aside := Vector3(up.x, 0.0, up.z) / level if flat > 0.0 else Vector3.ZERO
+	var stacked := tagged.duplicate()
+	if flat > 0.0: stacked.sort_custom(func(a: XREBlueprintRiser.Pin, b: XREBlueprintRiser.Pin) -> bool: return a.spot.dot(Vector2(aside.x, aside.z)) < b.spot.dot(Vector2(aside.x, aside.z)))
 	var moved := false
 	for pin: XREBlueprintRiser.Pin in side:
 		var place := Transform3D(Basis.IDENTITY, Vector3(pin.spot.x, parts.top if input else parts.bottom, pin.spot.y))
@@ -273,8 +286,14 @@ static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, i
 			moved = _lay_part(pin, necks[pin]) or moved
 		if pin.flag != null:
 			var from: float = tops[pin] if pin.cube != null else STEM_FROM
-			moved = _lay_tag(pin.flag, out * from, out * heights[pin]) or moved
-		_lay_socket(pin, place.origin)
+			var at := Vector3(0.0, out * heights[pin], 0.0)
+			if flat > 0.0:
+				var width := (pin.flag.get_node(^"Board").get_meta(&"size") as Vector2).x
+				var level_at := (stacked.find(pin) - (stacked.size() - 1) * 0.5) * TAG_STEP
+				at.y = out * lerpf(heights[pin], from + FLAT_GAP + width * 0.5, flat)
+				at += aside * (level_at - pin.spot.dot(Vector2(aside.x, aside.z))) * flat
+			moved = _lay_tag(pin.flag, out * from, at) or moved
+		_lay_socket(pin, place.origin, up)
 		pin.ring.visible = pin.pinned
 		var point := IN_POINT if input else OUT_POINT
 		if pin.exec: point = EXEC_POINT
@@ -306,19 +325,30 @@ static func _lay_part(pin: XREBlueprintRiser.Pin, neck: float) -> bool:
 	return true
 
 
-## The tag's stem from [param from] to its plate at [param height], both along y of its connector.
-static func _lay_tag(tag: Node3D, from: float, height: float) -> bool:
+## The world's up in the axes of [param card]'s node, upright while the node is built.
+static func world_up(card: XREBlueprintCanvas.Card) -> Vector3:
+	if card.trash == null: return Vector3.UP
+	return (card.node.basis.orthonormalized().inverse() * Vector3.UP).normalized()
+
+
+## The tag's stem from [param from] along y of its connector to its plate at [param at].
+static func _lay_tag(tag: Node3D, from: float, at: Vector3) -> bool:
 	var stem := tag.get_node(^"Stem") as Node3D
-	stem.transform = Transform3D(Basis.from_scale(Vector3(1, maxf(absf(height - from), 0.0001), 1)), Vector3(0, (from + height) * 0.5, 0))
+	var start := Vector3(0.0, from, 0.0)
+	var along := at - start
+	var length := maxf(along.length(), 0.0001)
+	var turn := Basis.IDENTITY
+	if not Vector2(along.x, along.z).is_zero_approx(): turn = Basis(Quaternion(Vector3.UP, along / length))
+	stem.transform = Transform3D(turn * Basis.from_scale(Vector3(1.0, length, 1.0)), start + along * 0.5)
 	var board := tag.get_node(^"Board") as Node3D
-	if is_equal_approx(board.position.y, height): return false
-	board.position = Vector3(0, height, 0)
+	if board.position.is_equal_approx(at): return false
+	board.position = at
 	return true
 
 
 ## The bounds of the pin's socket in the node's space, its connector at [param at]; where an adapter's wire
 ## to its object leaves.
-static func _lay_socket(pin: XREBlueprintRiser.Pin, at: Vector3) -> void:
+static func _lay_socket(pin: XREBlueprintRiser.Pin, at: Vector3, up: Vector3) -> void:
 	if pin.socket == null or pin.index < 0: return
 	var out := 1.0 if pin.input else -1.0
 	var leaves := at + Vector3(0, out * IN_POINT, 0)
@@ -331,9 +361,11 @@ static func _lay_socket(pin: XREBlueprintRiser.Pin, at: Vector3) -> void:
 	else:
 		var board := pin.socket.visual
 		var size := board.get_meta(&"size") as Vector2
-		pin.socket.center = at + board.position
-		# The tag turns: its width across both ways.
-		pin.socket.size = Vector3(size.x, size.y + 0.0035, size.x)
+		pin.socket.center = at + (board.get_parent() as Node3D).position + board.position
+		# The tag turns about the world's vertical: its width across both level ways.
+		var extents := Vector3.ZERO
+		for axis: int in 3: extents[axis] = absf(up[axis]) * (size.y + 0.0035) + sqrt(maxf(1.0 - up[axis] * up[axis], 0.0)) * size.x
+		pin.socket.size = extents
 	if pin.socket.kind == XREBlueprintCanvas.MEMBER: pin.socket.visual.set_meta(&"adapter_end", leaves)
 
 

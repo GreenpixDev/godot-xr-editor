@@ -181,6 +181,7 @@ func _test_connectors() -> void:
 	_check(inside and apart, "every connector stays on its end, none nearer than 23.5 mm")
 	_check(tagged >= 2, "Branch's outlets keep their tee and wear tags: %d" % tagged)
 	_test_tag_light()
+	_test_tags_on_side()
 	var die := _card(id)
 	var a := _pin(die, true, 0)
 	var b := _pin(die, true, 1)
@@ -333,6 +334,37 @@ func _test_tag_merge(card: XREBlueprintCanvas.Card, valued: XREBlueprintRiser.Pi
 	_check(stale == 1 and fresh, "a value changed while held merges its tag again: %d stale" % stale)
 	_canvas.call("_settle")
 	_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "the hold over, the card takes its tags back")
+
+
+## A node laid on its side: its connectors' tags stand past their ends by half their width, one over another
+## in the world's vertical, none inside the node; upright again, as before.
+func _test_tags_on_side() -> void:
+	var tried := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		var tagged := card.riser.pins.filter(func(pin: XREBlueprintRiser.Pin) -> bool: return pin.flag != null and pin.mode == XREBlueprintRiser.Mode.CONNECTOR)
+		if tagged.is_empty(): continue
+		var upright: Array[Vector3] = []
+		for pin: XREBlueprintRiser.Pin in tagged: upright.append((pin.flag.get_node(^"Board") as Node3D).position)
+		var forward := Basis(Vector3.UP, card.yaw) * Vector3.BACK
+		var middle := card.node.global_position
+		_canvas.turn_held(card.id, Basis(_canvas.global_basis * forward, PI * 0.5), middle, Vector3.ZERO)
+		var heights: Array[Vector2] = []
+		for pin: XREBlueprintRiser.Pin in tagged:
+			var board := pin.flag.get_node(^"Board") as Node3D
+			var width := (board.get_meta(&"size") as Vector2).x
+			var at := card.node.transform.affine_inverse() * (_canvas.global_transform.affine_inverse() * board.global_position)
+			var past := at.y - card.riser.top if pin.input else card.riser.bottom - at.y
+			_check(past >= width * 0.5, "on its side, a tag stands past its end: %.3f for a width of %.3f" % [past, width])
+			heights.append(Vector2(1.0 if pin.input else -1.0, board.global_position.y))
+		for index: int in heights.size():
+			for other: int in index:
+				if heights[index].x == heights[other].x: _check(absf(heights[index].y - heights[other].y) > 0.0155, "and over one another, not into each other")
+		_canvas.turn_held(card.id, Basis.IDENTITY, middle, Vector3.ZERO)
+		for index: int in tagged.size():
+			_check(((tagged[index] as XREBlueprintRiser.Pin).flag.get_node(^"Board") as Node3D).position.is_equal_approx(upright[index]), "upright again, as before")
+		tried += 1
+		if tried >= 4: return
+	_check(tried > 0, "nodes with tags")
 
 
 ## A ray on a connector outlines its tag in white; off it, the outline goes.

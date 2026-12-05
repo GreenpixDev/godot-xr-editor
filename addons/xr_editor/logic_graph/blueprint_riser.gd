@@ -188,6 +188,8 @@ class Parts:
 	var bottom := 0.0
 	## How far connectors' parts and tags reach over the top end (x) and under the bottom one (y).
 	var ends_reach := Vector2.ZERO
+	## The world's up in the node's axes its connectors' tags were laid for.
+	var leaned := Vector3.UP
 	var pure := false
 	var operator := false
 	## A square with legs, which faces the head when made.

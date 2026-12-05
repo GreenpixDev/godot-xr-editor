@@ -12,8 +12,11 @@ extends RefCounted
 const BOARD := &"board"
 
 ## The eye is the main camera's place, the same for both eyes. Straight over or under a board its side
-## leans to the camera's right, so that the board never spins.
+## leans to the camera's right, so that the board never spins. A board is seen in its place but tested
+## against the depth as if [constant OVER] nearer the eye: wires and arrows just before it, and the node it
+## is by, pass behind it (the author, 2026-12-05).
 const _TURN := """
+const float OVER = 0.08;
 void vertex() {
 	vec3 pivot = (MODEL_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz;
 	vec3 z = normalize(MAIN_CAM_INV_VIEW_MATRIX[3].xyz - pivot);
@@ -23,6 +26,10 @@ void vertex() {
 	float size = length(MODEL_MATRIX[0].xyz);
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(x * size, 0.0), vec4(y * size, 0.0), vec4(z * size, 0.0), vec4(pivot, 1.0));
 	VERTEX = VERTEX - CUSTOM0.xyz;
+	vec4 seen = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	vec4 clip = PROJECTION_MATRIX * seen;
+	vec4 nearer = PROJECTION_MATRIX * vec4(seen.xyz * max(1.0 - OVER / length(seen.xyz), 0.25), 1.0);
+	POSITION = vec4(clip.xy, nearer.z / nearer.w * clip.w, clip.w);
 }
 vec3 to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 """
