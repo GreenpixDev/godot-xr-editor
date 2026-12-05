@@ -806,6 +806,7 @@ var _arc := PackedFloat32Array()
 var _rim_angles := PackedFloat32Array()
 var _port_display := XREFeatureSettings.FLAT
 var _plus_shown := true
+var _trash_shown := true
 var _value_mode := XREFeatureSettings.WINDOW
 var _target_mode := XREFeatureSettings.WINDOW
 var _wait_mode := XREFeatureSettings.FLAG
@@ -1950,12 +1951,15 @@ func end_stretch() -> void:
 	_merge_card(card)
 
 
-## Turns [param card]'s faces as its orientation asks (Name facing After 45°, D-188), merging it again if any
-## turned.
+## Stands [param card]'s plus and trash upright over it as it is turned now, and turns its faces as its
+## orientation asks (Name facing After 45°, D-188), merging it again if anything moved.
 func _face_riser(card: Card) -> void:
-	if card.riser == null or card.riser.looks == null: return
+	if card.riser == null: return
+	var moved := XREBlueprintRiser.lay_buttons(card, card.riser)
 	var world := card.node.global_basis if card.node.is_inside_tree() else card.node.basis
-	if not card.riser.looks.lay((world.inverse() * Vector3.UP).normalized()): return
+	if card.riser.looks == null or not card.riser.looks.lay((world.inverse() * Vector3.UP).normalized()):
+		if moved: _merge_if_changed(card)
+		return
 	_riser_ways[card.id] = card.riser.looks.get_ways()
 	if _loose.has(card.id): _loose[card.id] = false
 	if card.merge != null: _merge_card(card)
@@ -2146,13 +2150,15 @@ func _add_riser_node(card: Card, graph: XREBlueprintGraph, block: Dictionary) ->
 	card.trash = Node3D.new()
 	card.trash.position = card.trash_point
 	card.node.add_child(card.trash)
-	if not card.fixed:
+	if not card.fixed and _trash_shown:
 		var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _style == XREFeatureSettings.ARCHETYPES else _trash_material)
 		if _style == XREFeatureSettings.ARCHETYPES: trash.scale = Vector3.ONE * TRASH_SCALE
 		card.trash.add_child(trash)
 	# Over the node, in its column's gap: they show while the ray is on it ([method _look_card]).
 	card.trash.visible = false
 	card.plus.visible = false
+	card.plus.set_meta(XREBlueprintRiser.PIN_META, true)
+	card.trash.set_meta(XREBlueprintRiser.PIN_META, true)
 	card.labels.assign(card.node.find_children("", "Label3D", true, false))
 	_orient(card)
 	# A node made again keeps which way its faces were turned, so that the 5° margin holds across it.
@@ -2226,6 +2232,16 @@ func set_plus_shown(shown: bool) -> bool:
 	_pick_version += 1
 	if shown == _plus_shown: return false
 	_plus_shown = shown
+	return true
+
+
+## Whether cards, Riser nodes and variable boxes have their trash ([constant XREFeatureSettings.DELETE_ICONS]);
+## true if that changed, for a rebuild.
+func set_trash_shown(shown: bool) -> bool:
+	_pick_version += 1
+	if shown == _trash_shown: return false
+	_trash_shown = shown
+	_boxes.trash_shown = shown
 	return true
 
 
@@ -2520,7 +2536,7 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 		card.trash.position = card.trash_point
 		card.node.add_child(card.trash)
 		card.fixed = block.get("kind") in ["entry", "return"]
-		if not card.fixed:
+		if not card.fixed and _trash_shown:
 			var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if archetype else _trash_material)
 			card.trash.add_child(trash)
 			# An archetype's trash, larger, shows while its card is in focus ([method _look_card]).
@@ -5089,7 +5105,7 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 				_hit_swap = false
 				_hit_copy = false
 		var trash_size := Vector3.ONE * PLUS_RADIUS * card.trash.scale.x * (TRASH_SCALE if _style == XREFeatureSettings.ARCHETYPES else 1.0) * 2.0
-		var trash_hit := _box_distance(card_origin, card_direction, AABB(card.trash_point - trash_size * 0.5, trash_size), nearest) if card.trash.visible and not card.fixed else -1.0
+		var trash_hit := _box_distance(card_origin, card_direction, AABB(card.trash_point - trash_size * 0.5, trash_size), nearest) if card.trash.visible and _trash_shown and not card.fixed else -1.0
 		if trash_hit >= 0:
 			nearest = trash_hit
 			_hit_id = card.id
@@ -5292,9 +5308,14 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 			if card.open != null:
 				var open_size := Vector3.ONE * PLUS_RADIUS * card.open.scale.x * 2.0
 				reach = reach.merge(AABB(card.open_point - open_size * 0.5, open_size))
-			# Down into the card: a sign's outline leaves air under its corner.
-			var floor_y := card.bounds.get_center().y if not card.outline.is_empty() else card.bounds.end.y
-			reach = reach.expand(Vector3(reach.position.x, floor_y, reach.position.z))
+			if card.riser != null:
+				# A Riser node's buttons stand over it however it is turned: the air between both and down to its middle.
+				if not card.plus_faces.is_empty(): reach = reach.merge(AABB(card.plus_point - trash_size * 0.5, trash_size))
+				reach = reach.expand(card.bounds.get_center())
+			else:
+				# Down into the card: a sign's outline leaves air under its corner.
+				var floor_y := card.bounds.get_center().y if not card.outline.is_empty() else card.bounds.end.y
+				reach = reach.expand(Vector3(reach.position.x, floor_y, reach.position.z))
 			var gap := _box_distance(card_origin, card_direction, reach, nearest)
 			# The air down to a variadic operator's plus under it too (D-137).
 			if gap < 0 and card.pin_plus != null and card.pin_plus.visible:

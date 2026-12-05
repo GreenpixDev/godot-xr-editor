@@ -151,6 +151,8 @@ var _solid := false
 ## Whether a box's dot and output are shaped by its type (Port shapes, D-104), or circles.
 var _shapes := false
 var _archetype_trash: Material
+## Whether the boxes have their trash ([constant XREFeatureSettings.DELETE_ICONS]).
+var trash_shown := true
 ## The box part under each hand's ray: the box, the part and its component (D-109), or -1.
 var _hover_right := Vector3i(-1, -1, -1)
 var _hover_left := Vector3i(-1, -1, -1)
@@ -264,9 +266,10 @@ func _add_box(variable: String, value: Variant, type: int, point: Vector3, style
 	box.trash_point = Vector3(-BOX_SIZE.x * 0.5 + 0.014, 0, front)
 	box.trash = Node3D.new()
 	box.trash.position = box.trash_point
-	var trash := XRERig.create_vr_mesh(_trash_mesh, _trash_material)
-	if used: trash.transparency = 1.0 - USED_TRASH
-	box.trash.add_child(trash)
+	if trash_shown:
+		var trash := XRERig.create_vr_mesh(_trash_mesh, _trash_material)
+		if used: trash.transparency = 1.0 - USED_TRASH
+		box.trash.add_child(trash)
 	box.node.add_child(box.trash)
 	var shown := XREBlueprintTokens.shown(value, "", expression) if value != null else "empty"
 	var shift := -COMPONENT_ROOM if _split and COMPONENTS.has(type) else 0.0
@@ -360,10 +363,11 @@ func _add_solid(box: Box, expression: String) -> void:
 	box.trash_point = Vector3(size.x * 0.5 - 0.016, size.y * 0.5 + XREBlueprintCanvas.TRASH_RISE, size.z * 0.5)
 	box.trash = Node3D.new()
 	box.trash.position = box.trash_point
-	var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _archetype_trash != null else _trash_material)
-	trash.scale = Vector3.ONE * XREBlueprintCanvas.TRASH_SCALE
-	if box.used: trash.transparency = 1.0 - USED_TRASH
-	box.trash.add_child(trash)
+	if trash_shown:
+		var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _archetype_trash != null else _trash_material)
+		trash.scale = Vector3.ONE * XREBlueprintCanvas.TRASH_SCALE
+		if box.used: trash.transparency = 1.0 - USED_TRASH
+		box.trash.add_child(trash)
 	box.trash.visible = false
 	box.node.add_child(box.trash)
 
@@ -486,10 +490,11 @@ func _add_card(box: Box, style: StringName, expression: String) -> void:
 	box.trash_point = Vector3(width * 0.5 - 0.023, height * 0.5 + XREBlueprintCanvas.TRASH_RISE, front + 0.002)
 	box.trash = Node3D.new()
 	box.trash.position = box.trash_point
-	var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _archetype_trash != null else _trash_material)
-	trash.scale = Vector3.ONE * XREBlueprintCanvas.TRASH_SCALE
-	if box.used: trash.transparency = 1.0 - USED_TRASH
-	box.trash.add_child(trash)
+	if trash_shown:
+		var trash := XRERig.create_vr_mesh(_trash_mesh, _archetype_trash if _archetype_trash != null else _trash_material)
+		trash.scale = Vector3.ONE * XREBlueprintCanvas.TRASH_SCALE
+		if box.used: trash.transparency = 1.0 - USED_TRASH
+		box.trash.add_child(trash)
 	box.trash.visible = false
 	box.node.add_child(box.trash)
 	if _split and COMPONENTS.has(box.type):
@@ -838,7 +843,7 @@ func intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> float
 				_hit_part = DRAWER
 				continue
 		# An archetypes' trash stands over the box, shown under the ray (D-106); a Riser box's too.
-		if (_archetype or _solid) and box.trash.visible:
+		if (_archetype or _solid) and box.trash.visible and trash_shown:
 			var trash_box := AABB(box.trash_point - Vector3(0.012, 0.014, 0.006), Vector3(0.024, 0.028, 0.012))
 			var over := XREBlueprintCanvas._box_distance(local_origin, local_direction, trash_box, nearest)
 			if over >= 0:
@@ -863,7 +868,7 @@ func intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> float
 		var token := XREBlueprintCanvas._box_distance(local_origin, local_direction, AABB(box.token_point - box.token_size * 0.5 - Vector3(0.003, 0.003, 0.003), box.token_size + Vector3(0.006, 0.006, 0.006)), INF) if box.token_size != Vector3.ZERO else -1.0
 		# A Riser box is deep: its value is hit where the ray meets the box, not behind its lid.
 		var depth := 0.002 if _solid else box.extent.z
-		if trash >= 0 and trash <= nearest + depth and not (_archetype or _solid):
+		if trash >= 0 and trash <= nearest + depth and trash_shown and not (_archetype or _solid):
 			_hit_part = TRASH
 		elif _hit_items(box, local_origin, local_direction, nearest + depth): pass
 		elif token >= 0 and token <= nearest + depth:

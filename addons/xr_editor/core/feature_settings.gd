@@ -374,6 +374,9 @@ const ON := &"on"
 const CARD_PLUS := &"card_plus"
 const SHOWN := &"shown"
 const HIDDEN := &"hidden"
+## The trash on cards, Riser nodes and variable boxes: [constant SHOWN] (default) or [constant HIDDEN],
+## where only the controller's delete button deletes (the author, 2026-12-05: it sometimes gets in the way).
+const DELETE_ICONS := &"delete_icons"
 ## How a color token is edited (D-064): in the Color window, near the head.
 const COLOR_INPUT := &"color_input"
 ## Godot's color picker: a square, sliders and the hex code.
@@ -882,6 +885,14 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [HIDDEN, SHOWN],
 		"labels": ["Hidden", "Shown"],
 		"hint": "Shown: the plus on a card adds the next block. Hidden: add blocks by letting a wire go in empty space.",
+	},
+	DELETE_ICONS: {
+		"category": Category.EDITOR,
+		"group": &"blocks",
+		"title": "Delete icons",
+		"values": [SHOWN, HIDDEN],
+		"labels": ["Shown", "Hidden"],
+		"hint": "Hidden: no trash on cards, Riser nodes and variable boxes. The controller's delete button deletes the selected block, or the box under the ray.",
 	},
 	COLOR_INPUT: {
 		"category": Category.EDITOR,

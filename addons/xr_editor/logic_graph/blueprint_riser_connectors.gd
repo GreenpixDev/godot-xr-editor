@@ -81,9 +81,6 @@ const COMB_TAG := 0.064
 const COMB_TAG_STEP := 0.018
 const BODY_TAG := Vector2(0.065, 0.016)
 const BREAK_TAG := Vector2(0.035, 0.018)
-## The room the plus and the trash keep over the tags.
-const BUTTON_ROOM := 0.012
-const BUTTON_HEIGHT := 0.03
 
 static var _meshes: Dictionary = {}
 
@@ -216,7 +213,7 @@ static func _solid(parent: Node3D, mesh: Mesh, color: Color, point: Vector3) -> 
 
 ## Places the connectors of one end of [param card], [param input] its top one: each at its [member
 ## XREBlueprintRiser.Pin.spot], its part's neck and its tag's height as the whole end has them; gives the
-## card its ports' points and directions and, over the top end, puts the plus and the trash above all.
+## card its ports' points and directions, and keeps the plus and the trash above all the end reaches.
 ## True if anything moved.
 static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, input: bool) -> bool:
 	var out := 1.0 if input else -1.0
@@ -269,11 +266,10 @@ static func lay(card: XREBlueprintCanvas.Card, parts: XREBlueprintRiser.Parts, i
 		if input: card.inputs[pin.index] = at
 		else: card.outputs[pin.index] = at
 		card.directions[pin.index if input else card.inputs.size() + pin.index] = Vector3(0, out, 0)
-	if input:
-		var above := reached if not tagged.is_empty() else tall
-		var height := parts.top + maxf(BUTTON_HEIGHT, above + BUTTON_ROOM if above > 0.0 else 0.0)
-		card.plus_point.y = height
-		card.trash_point.y = height
+	var beyond := reached if not tagged.is_empty() else tall
+	if input: parts.ends_reach.x = beyond
+	else: parts.ends_reach.y = beyond
+	XREBlueprintRiser.lay_buttons(card, parts)
 	if moved: card.reach_known = false
 	return moved
 

@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_move(doc)
 	_test_variants(doc)
 	_test_gestures(doc)
+	_test_buttons(doc)
 	_test_levels(doc)
 	_test_copies(doc)
 	_test_names()
@@ -860,6 +861,60 @@ func _test_gestures(doc: XREBlueprintDocument) -> void:
 		_check(absf(angle_difference(free.angle, before + 2.0)) < 0.05, "a free pin turns to the hand drawing a wire")
 		_canvas.hide_connection()
 		_check(absf(angle_difference(free.angle, before)) < 0.05, "and back to its place when the wire ends")
+
+
+## The plus and the trash stand upright over a node however it is turned, and Delete icons hides the trash.
+func _test_buttons(doc: XREBlueprintDocument) -> void:
+	_canvas.rebuild(doc.graph)
+	var card := set_card_of(doc)
+	var top := card.riser.top + XREBlueprintRiser.BUTTON_HEIGHT
+	_check(card.plus_point.is_equal_approx(Vector3(-XREBlueprintRiser.BUTTON_ASIDE, top, 0))
+			and card.trash_point.is_equal_approx(Vector3(XREBlueprintRiser.BUTTON_ASIDE, top, 0)), "upright, the plus and the trash over the node")
+	var column := _canvas.global_basis * Basis(Vector3.UP, card.yaw)
+	# Held clear of the column, so that no node near it takes a ray.
+	var middle := card.node.global_position + column.z * 0.5
+	var turns: Dictionary[String, Basis] = {
+		"upside down": Basis(column.x, PI),
+		"on its side": Basis(column.z, PI * 0.5),
+		"tipped over": Basis(column.x, PI * 0.5) * Basis(column.y, 1.0),
+	}
+	for state: String in turns:
+		_canvas.turn_held(card.id, turns[state], middle, Vector3.ZERO)
+		var trash := card.node.global_transform * card.trash_point
+		var plus := card.node.global_transform * card.plus_point
+		var highest := -INF
+		for index: int in 8: highest = maxf(highest, (card.node.global_transform * card.bounds.get_endpoint(index)).y)
+		_check(is_equal_approx(trash.y, plus.y) and trash.y > highest, "%s, the trash and the plus stay over the node: %s %s, its top %s" % [state, trash, plus, highest])
+		_check((trash - plus).is_equal_approx(column.x * XREBlueprintRiser.BUTTON_ASIDE * 2.0), "%s, the plus stays left of the trash" % state)
+		_check(card.trash.global_basis.orthonormalized().is_equal_approx(column.orthonormalized()), "%s, the trash stands upright" % state)
+		card.trash.visible = true
+		# From just before the trash: farther out, a node in front would take the ray.
+		_canvas.intersect_ray(trash + column.z * 0.03, -column.z, 0.06)
+		_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_delete(), "%s, a ray at the trash finds it" % state)
+	_canvas.preview_inspect(card.id, middle, Basis(column.x, 2.5), 1.0)
+	_check((card.node.global_transform * card.trash_point).y > card.node.global_position.y and card.trash.global_basis.y.normalized().is_equal_approx(Vector3.UP),
+			"pulled to the hand and turned, the trash stays up")
+	_canvas.preview_inspect(card.id, Vector3.ZERO, Basis.IDENTITY, 0.0)
+	_check(card.trash_point.is_equal_approx(Vector3(XREBlueprintRiser.BUTTON_ASIDE, top, 0)), "back in its place, as before")
+	_canvas.keep_turn(card.id, Basis(column.x, PI), true)
+	_check((card.node.global_transform * card.trash_point).y > card.node.global_position.y, "a node kept upside down keeps its trash over it")
+	_canvas.rebuild(doc.graph)
+	var s := XREFeatureSettings
+	_check(s.get_values(s.DELETE_ICONS) == [s.SHOWN, s.HIDDEN] and s.get_default(s.DELETE_ICONS) == s.SHOWN, "Delete icons: Shown by default, or Hidden")
+	_check(_canvas.set_trash_shown(false), "the trash can be hidden")
+	_canvas.rebuild(doc.graph)
+	card = set_card_of(doc)
+	var bare := true
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.trash.get_child_count() > 0: bare = false
+	_check(bare, "hidden, no node has a trash")
+	card.trash.visible = true
+	var at := card.node.global_transform * card.trash_point
+	_canvas.intersect_ray(at + column.z * 0.03, -column.z, 0.06)
+	_check(not _canvas.get_hit_delete(), "and a ray where it was deletes nothing")
+	_canvas.set_trash_shown(true)
+	_canvas.rebuild(doc.graph)
+	_check(set_card_of(doc).trash.get_child_count() == 1, "shown again")
 
 
 ## Graph detail By distance on Riser nodes (item 9): flags and values go past 1.2 m, the name past 1.6 m, the

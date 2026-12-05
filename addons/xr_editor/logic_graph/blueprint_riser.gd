@@ -87,8 +87,13 @@ const EDGE := 0.0014
 ## The text and the icon are drawn after the node's merged body, which writes depth: on a face turned
 ## away they are hidden by the faces in front, on a face turned to the head they are over its colour.
 const OVER_BODY := 0.05
-## The meta of a pin's root: a held node merges everything else (D-183).
+## The meta of a pin's root: a held node merges everything else (D-183). The plus and the trash have it
+## too: they move against a turning node.
 const PIN_META := &"riser_pin"
+## The plus and the trash over a node: aside from its middle, over its top end, and over its tags.
+const BUTTON_ASIDE := 0.022
+const BUTTON_HEIGHT := 0.03
+const BUTTON_ROOM := 0.012
 
 ## Where a pin stands: on its belt at an angle; on the top or bottom end; fixed by its fitting; a leg; a
 ## connector anywhere on an end (Riser ports Connectors).
@@ -181,6 +186,8 @@ class Parts:
 	var lower := 0.0
 	var top := 0.0
 	var bottom := 0.0
+	## How far connectors' parts and tags reach over the top end (x) and under the bottom one (y).
+	var ends_reach := Vector2.ZERO
 	var pure := false
 	var operator := false
 	## A square with legs, which faces the head when made.
@@ -275,11 +282,9 @@ static func build(card: XREBlueprintCanvas.Card, graph: XREBlueprintGraph, block
 		_add_faces(card, parts, block, width, band, tint, options, options.connectors and (not inputs.is_empty() or _has_variable(block, options)))
 	_add_fitting(card.node, parts, block, options.connectors and not inputs.is_empty())
 	if parts.stretches: _keep_moved(card, parts, band)
-	# The plus and the trash over the node (as over a card), the plus left; shown under the ray. Connectors'
-	# tags over the top end raise them ([method XRERiserConnectors.lay]).
-	card.plus_point = Vector3(-0.022, parts.top + 0.03, 0)
-	card.trash_point = Vector3(0.022, parts.top + 0.03, 0)
 	_add_pins(card, parts, graph, block, inputs, outputs, options)
+	# The plus and the trash over the node (as over a card), the plus left; shown under the ray.
+	lay_buttons(card, parts)
 	# The faces' name in full, which a face may have cut.
 	parts.name = title_of(block, options.heading)
 	parts.full = full_name(graph, block, inputs, options.object_name)
@@ -322,8 +327,6 @@ static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: flo
 		var with := parts.moved_with[index]
 		var from := parts.moved_from[index]
 		parts.moved[index].position.y = from * parts.upper / parts.built_upper if with == 0 else from * parts.top / parts.built_top if with == 2 else from + with * by
-	card.plus_point.y = parts.top + 0.03
-	card.trash_point.y = card.plus_point.y
 	# A fitting's outlets and Break's inlet stay on the pipes moved above.
 	for pin: Pin in parts.pins:
 		if pin.mode != Mode.FITTING: continue
@@ -335,9 +338,36 @@ static func stretch_to(card: XREBlueprintCanvas.Card, parts: Parts, stretch: flo
 	# Laid here: the canvas lays an end only when a place on it changes.
 	if parts.connectors:
 		for side: int in 2: XRERiserConnectors.lay(card, parts, side == 1)
-	if card.trash != null: card.trash.position = card.trash_point
-	for face: Node3D in card.plus_faces: face.position.y = card.plus_point.y
+	lay_buttons(card, parts)
 	if parts.looks != null: parts.looks.resize(band, parts.top)
+
+
+## Stands the plus and the trash of [param card]'s Riser node upright over all it reaches, however the node
+## is turned out of its column: the plus left of the trash as seen from the column's front. Their points are
+## kept in the node's axes, as the rays read them. Returns whether they moved.
+static func lay_buttons(card: XREBlueprintCanvas.Card, parts: Parts) -> bool:
+	# A node not stood yet (while it is built) is upright in its column.
+	var upright := Basis.IDENTITY
+	var up := Vector3.UP
+	if card.trash != null:
+		var turn := card.node.basis.orthonormalized()
+		upright = (turn.inverse() * Basis(Vector3.UP, card.yaw)).orthonormalized()
+		up = turn.inverse() * Vector3.UP
+	# Where they stand over an upright node, in the column's gap, unless the turned node and its tags reach higher.
+	var side := absf(up.x) * parts.half.x + absf(up.z) * parts.half.y
+	var reached := side + maxf(up.y * (parts.top + parts.ends_reach.x), up.y * (parts.bottom - parts.ends_reach.y))
+	var height := maxf(parts.top + BUTTON_HEIGHT, reached + BUTTON_ROOM)
+	var plus := upright * Vector3(-BUTTON_ASIDE, height, 0)
+	var trash := upright * Vector3(BUTTON_ASIDE, height, 0)
+	var moved := not (plus.is_equal_approx(card.plus_point) and trash.is_equal_approx(card.trash_point))
+	card.plus_point = plus
+	card.trash_point = trash
+	if moved: card.reach_known = false
+	if card.trash == null: return moved
+	# Each keeps the scale a hover gave it.
+	card.trash.transform = Transform3D(upright * Basis.from_scale(card.trash.scale), trash)
+	for face: Node3D in card.plus_faces: face.transform = Transform3D(upright * Basis.from_scale(face.scale), plus)
+	return moved
 
 
 ## Keeps what of [param card]'s node a stretch moves: all but its body, edges and faces.
