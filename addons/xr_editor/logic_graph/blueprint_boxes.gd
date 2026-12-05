@@ -155,6 +155,8 @@ var _shapes := false
 var _archetype_trash: Material
 ## Whether the boxes have their trash ([constant XREFeatureSettings.DELETE_ICONS]).
 var trash_shown := true
+## Whether a Riser box has no connectors, its wires aimed from its middle ([constant XREFeatureSettings.BOX_WIRES]).
+var floating := true
 ## The box part under each hand's ray: the box, the part and its component (D-109), or -1.
 var _hover_right := Vector3i(-1, -1, -1)
 var _hover_left := Vector3i(-1, -1, -1)
@@ -364,7 +366,13 @@ func _add_solid(box: Box, expression: String) -> void:
 		if face == 0: box.token_text = text
 	box.token_point = Vector3(0, value_y, 0)
 	box.token_size = Vector3(size.x, size.y * 0.5, size.z)
-	# Written at a pin on its top, as the mockup's.
+	if not floating: _add_box_pin(box, color)
+	_add_solid_trash(box)
+
+
+## Box wires Pins: the pin on a Riser box's top its wires write it at, as the mockup's.
+func _add_box_pin(box: Box, color: Color) -> void:
+	var size := box.extent
 	box.write_point = Vector3(0, size.y * 0.5 + SOLID_STEM + SOLID_PORT, 0)
 	var stem := CylinderMesh.new()
 	stem.top_radius = XREBlueprintRiser.STEM_RADIUS
@@ -378,6 +386,10 @@ func _add_solid(box: Box, expression: String) -> void:
 	port.scale = Vector3.ONE * SOLID_PORT / XREBlueprintRiser.SHAPE_RADIUS
 	port.position = Vector3(0, size.y * 0.5 + SOLID_STEM + SOLID_PORT * 0.55, 0)
 	box.node.add_child(port)
+
+
+func _add_solid_trash(box: Box) -> void:
+	var size := box.extent
 	# The trash, as an archetype's: over its corner, while the ray is on the box.
 	box.trash_point = Vector3(size.x * 0.5 - 0.016, size.y * 0.5 + XREBlueprintCanvas.TRASH_RISE, size.z * 0.5)
 	box.trash = Node3D.new()
@@ -1056,13 +1068,14 @@ func box_point(variable: String) -> Vector3:
 ## canvas's space) leaves it, and its direction there (D-063): aimed at the
 ## box's centre, out of the side that faces that point, so that it comes in
 ## from any side, not only the left; the box as it is turned. An archetypes'
-## box (D-106) is read from its right edge and written from its top, [param writes].
+## box (D-106) is read from its right edge and written from its top, [param writes]; a Riser box with no
+## connectors ([member floating]) is aimed at its centre too.
 func box_end(variable: String, toward: Vector3, writes: bool = false) -> Array[Vector3]:
 	for box: Box in _boxes:
 		if box.name != variable or variable.is_empty(): continue
 		var center := box.node.position
 		var turn := box.node.basis.orthonormalized()
-		if _solid:
+		if _solid and not floating:
 			# Written at its top pin; read out of its lower belt towards the reader, level, as a pin of a
 			# Riser belt turns to its neighbour.
 			if writes: return [box.node.transform * box.write_point, turn * Vector3.UP]
@@ -1082,8 +1095,9 @@ func box_end(variable: String, toward: Vector3, writes: bool = false) -> Array[V
 		along = along.normalized()
 		var inside := turn.inverse() * along
 		var reach := INF
+		var size := box.extent if _solid else BOX_SIZE
 		for axis: int in 3:
-			if absf(inside[axis]) > 0.0001: reach = minf(reach, BOX_SIZE[axis] * 0.5 / absf(inside[axis]))
+			if absf(inside[axis]) > 0.0001: reach = minf(reach, size[axis] * 0.5 / absf(inside[axis]))
 		return [center + along * reach, along]
 	return [Vector3.ZERO, Vector3.LEFT]
 

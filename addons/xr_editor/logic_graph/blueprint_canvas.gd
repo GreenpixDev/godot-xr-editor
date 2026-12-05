@@ -2267,6 +2267,15 @@ func set_trash_shown(shown: bool) -> bool:
 	return true
 
 
+## Whether a Riser box has no connectors, its wires aimed from its middle ([constant XREFeatureSettings.BOX_WIRES]);
+## true if that changed, for a rebuild.
+func set_box_wires(floating: bool) -> bool:
+	_pick_version += 1
+	if floating == _boxes.floating: return false
+	_boxes.floating = floating
+	return true
+
+
 ## Whether cards have the copy button ([constant XREFeatureSettings.BLOCK_COPY],
 ## D-093); true if that changed, for a rebuild.
 func set_copy_shown(shown: bool) -> bool:

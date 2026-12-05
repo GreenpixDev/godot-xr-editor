@@ -680,6 +680,7 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	canvas.set_object_names(_object_name)
 	canvas.set_plus_shown(document.features.get_value(XREFeatureSettings.CARD_PLUS) == XREFeatureSettings.SHOWN)
 	canvas.set_trash_shown(document.features.get_value(XREFeatureSettings.DELETE_ICONS) == XREFeatureSettings.SHOWN)
+	canvas.set_box_wires(document.features.get_value(XREFeatureSettings.BOX_WIRES) == XREFeatureSettings.FROM_CENTRE)
 	canvas.set_bends_shown(document.features.get_value(XREFeatureSettings.WIRE_BENDS) == XREFeatureSettings.ON)
 	canvas.set_copy_shown(document.features.get_value(XREFeatureSettings.BLOCK_COPY) == XREFeatureSettings.ON)
 	canvas.set_port_display(document.features.get_value(XREFeatureSettings.PORT_DISPLAY))
@@ -4008,6 +4009,7 @@ func _feature_changed(key: StringName) -> void:
 	elif key == XREFeatureSettings.PORT_DISPLAY: switched = canvas.set_port_display(value)
 	elif key == XREFeatureSettings.CARD_PLUS: switched = canvas.set_plus_shown(value == XREFeatureSettings.SHOWN)
 	elif key == XREFeatureSettings.DELETE_ICONS: switched = canvas.set_trash_shown(value == XREFeatureSettings.SHOWN)
+	elif key == XREFeatureSettings.BOX_WIRES: switched = canvas.set_box_wires(value == XREFeatureSettings.FROM_CENTRE)
 	elif key == XREFeatureSettings.WIRE_BENDS: switched = canvas.set_bends_shown(value == XREFeatureSettings.ON)
 	elif key == XREFeatureSettings.BLOCK_COPY: switched = canvas.set_copy_shown(value == XREFeatureSettings.ON)
 	elif key == XREFeatureSettings.GRAPH_MATERIALS:

@@ -198,6 +198,12 @@ const FREE := &"free"
 const TURN_GRID := &"turn_grid"
 const GRID_45 := &"grid_45"
 const GRID_22 := &"grid_22_5"
+## Riser with variables as boxes: where a wire meets a variable's box — [constant FROM_CENTRE], no
+## connectors: it is aimed from the box's middle at its other end, as a draw.io floating connection (the
+## author, 2026-12-05); [constant BOX_PINS], written at a pin on its top and read out of its lower belt (D-187).
+const BOX_WIRES := &"box_wires"
+const FROM_CENTRE := &"from_centre"
+const BOX_PINS := &"box_pins"
 ## Riser: what a node's ports are (D-186): [constant BELTS], pins round the collars, as before;
 ## [constant CONNECTORS], inputs as sockets on the top end, outputs as plugs under the bottom one,
 ## anywhere on the end, their names on tags that turn to the eye.
@@ -702,6 +708,15 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [RETURNS, STAYS, FREE],
 		"labels": ["Returns", "Stays", "Free"],
 		"hint": "With Node grab Upright: hold a node with one grip and turn it with the other hand's grip, as a ball. Returns: let go, it turns back. Stays: it stays turned, to the nearest 90° about the vertical. Free: it stays as you let it go, tilted or upside down too.",
+	},
+	BOX_WIRES: {
+		"category": Category.EDITOR,
+		"group": &"riser",
+		"requires": {GRAPH_SPACE: [RISER], VARIABLE_INPUT: [BOXES]},
+		"title": "Box wires",
+		"values": [FROM_CENTRE, BOX_PINS],
+		"labels": ["From centre", "Pins"],
+		"hint": "With Riser and variables as boxes. From centre: a box has no connectors, a wire is aimed from its middle at its other end. Pins: a pin on its top writes it, its lower belt reads it.",
 	},
 	TURN_GRID: {
 		"category": Category.EDITOR,

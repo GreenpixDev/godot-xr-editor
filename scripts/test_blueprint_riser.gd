@@ -584,11 +584,26 @@ func _test_parts(doc: XREBlueprintDocument) -> void:
 	var name := boxes.box_name(0)
 	var middle := boxes.box_point(name)
 	var size := XREBlueprintBoxes.SOLID_SIZE
+	_check(s.get_values(s.BOX_WIRES) == [s.FROM_CENTRE, s.BOX_PINS] and s.get_default(s.BOX_WIRES) == s.FROM_CENTRE, "Box wires: From centre by default, or Pins")
+	var meshes := boxes.find_children("*", "MeshInstance3D", true, false).size()
+	var aim := Vector3(1, 0.1, 0.2)
+	for writes: bool in [true, false]:
+		var floating := boxes.box_end(name, middle + aim, writes)
+		var out := floating[0] - middle
+		_check(floating[1].is_equal_approx(aim.normalized()) and out.normalized().is_equal_approx(aim.normalized()) and is_equal_approx(out.x, size.x * 0.5),
+				"%s from the box's middle towards the other end, out of its side: %s %s" % ["a write" if writes else "a read", out, floating[1]])
+	_check(_canvas.set_box_wires(false), "Box wires switch to Pins")
+	_canvas.rebuild(doc.graph)
+	middle = boxes.box_point(name)
+	_check(boxes.find_children("*", "MeshInstance3D", true, false).size() == meshes + 2 * boxes.box_count(), "with Pins each box has its pin: a stem and a port")
 	var write := boxes.box_end(name, middle + Vector3(1, 0, 0), true)
 	_check(write[0].y > middle.y + size.y * 0.5 and write[1].is_equal_approx(Vector3.UP), "a Set writes the box at its top pin")
 	var read := boxes.box_end(name, middle + Vector3(1, 0.3, 0))
 	_check(is_equal_approx(read[0].x, middle.x + size.x * 0.5) and read[0].y < middle.y and read[1].is_equal_approx(Vector3.RIGHT),
 			"a read leaves the box's lower belt level towards its reader: %s %s" % [read[0] - middle, read[1]])
+	_canvas.set_box_wires(true)
+	_canvas.rebuild(doc.graph)
+	middle = boxes.box_point(name)
 	for side: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3.LEFT]:
 		boxes.intersect_ray(middle + side * 0.5 + Vector3(0, -0.012, 0), -side, 1.0)
 		_check(boxes.has_hit() and boxes.get_hit_part() == XREBlueprintBoxes.TOKEN, "the ray on the box's lower part from %s takes its value" % side)
