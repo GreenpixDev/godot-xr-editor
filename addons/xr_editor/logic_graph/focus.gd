@@ -25,6 +25,12 @@ extends RefCounted
 ## sorted by how far toward its front they stand: a socket under the token in
 ## it, the face under its ports, labels last. The hands' rays are drawn over
 ## it in turn ([method XREHand.set_on_top]).
+##
+## A node with volume (Graph space Riser, the meta [constant SOLID]) can't be
+## sorted so: from above, its lower end would show through it (D-191). Its solid
+## parts keep their materials and depth test, and are drawn over the graph after
+## an unseen box of their size ([constant COVER]) has taken the depth there back
+## to the farthest; its labels and tag boards lie over them as a card's do.
 
 ## How a card, a wire or a box is in focus: as it is, the focus, the end of
 ## a wire in focus or a port a wire may end on (as it is), out of focus.
@@ -37,6 +43,19 @@ const PLAIN := 0
 const LIT := 1
 const DARK := 2
 const TOP := 3
+## A solid part's material under [constant TOP] that isn't of the overlays' render priority.
+const RAISED := 4
+## Meta of a node with volume, and the name of its cover.
+const SOLID := &"solid"
+const COVER := &"FrontCover"
+## When a solid node's cover and its solid parts are drawn under [constant TOP]: after the rest of the
+## graph and each node's cover before any node's parts. What lies over them keeps this much of its order
+## front to back.
+const COVER_SORTING := TOP_SORTING - 30.0
+const SOLID_SORTING := TOP_SORTING - 10.0
+const SOLID_ORDER := 0.05
+## How much a cover is larger than the parts it was laid on, each way, in meters.
+const COVER_MARGIN := 0.012
 ## How much later than the rest of the graph what is painted [constant TOP]
 ## is drawn; how much later for each meter its part stands toward the front
 ## of what is painted (a card), so that its parts are drawn back to front
@@ -46,6 +65,8 @@ const TOP_SORTING := 100.0
 const DEPTH_SORTING := 1000.0
 const TEXT_SORTING := 0.5
 const TOP_SEEN := 0.999
+static var _cover_look: ShaderMaterial
+static var _cover_box: BoxMesh
 ## How far toward white what is in focus goes, how bright what is out of
 ## focus stays with Dim, and how much of it is seen with Transparent.
 const LIGHT := 0.3
@@ -60,7 +81,9 @@ const FRAME := Color("ffd75e")
 ## [param root] is what its parts are sorted in with [constant TOP]: [param node] if null.
 static func paint(node: Node, paint_as: int, root: Node3D = null) -> void:
 	if root == null: root = node as Node3D
+	if node.name == COVER: return
 	var geometry_node := node as GeometryInstance3D
+	var solid := paint_as == TOP and geometry_node != null and root != null and root.has_meta(SOLID) and is_solid(geometry_node, root)
 	if geometry_node != null: raise(geometry_node, paint_as == TOP, root)
 	var label := node as Label3D
 	if label != null:
@@ -82,8 +105,80 @@ static func paint(node: Node, paint_as: int, root: Node3D = null) -> void:
 				geometry.remove_meta(&"unpainted")
 		elif own != null:
 			geometry.set_meta(&"unpainted", own)
-			geometry.material_override = variant(own, paint_as)
+			geometry.material_override = variant(own, RAISED if solid else paint_as)
 	for child: Node in node.get_children(): paint(child, paint_as, root)
+	if node == root and root.has_meta(SOLID): _cover(root, paint_as == TOP)
+
+
+## Whether [param geometry] of the solid node [param root] is of its volume: not text, nor on a name
+## tag's board.
+static func is_solid(geometry: GeometryInstance3D, root: Node) -> bool:
+	return geometry is MeshInstance3D and XRERiserTags.board_of(geometry, root) == null
+
+
+## Lays the cover of the solid node [param root] round its parts as they stand, if it is shown: as it is
+## painted [constant TOP], and as it is stretched while it is.
+static func lay_cover(root: Node3D) -> void:
+	var cover := root.get_node_or_null(NodePath(COVER)) as MeshInstance3D
+	if cover == null or not cover.visible: return
+	var bounds := _bounds(root, root, Transform3D.IDENTITY, AABB()).grow(COVER_MARGIN)
+	cover.transform = Transform3D(Basis.from_scale(bounds.size), bounds.get_center())
+
+
+## Shows the cover of the solid node [param root], made the first time, or hides it.
+static func _cover(root: Node3D, shown: bool) -> void:
+	var cover := root.get_node_or_null(NodePath(COVER)) as MeshInstance3D
+	if cover == null:
+		if not shown: return
+		cover = XRERig.create_vr_mesh(_unit_box(), _cover_material())
+		cover.name = COVER
+		cover.set_meta(&"painted", true)
+		cover.sorting_offset = COVER_SORTING
+		root.add_child(cover)
+	cover.visible = shown
+	lay_cover(root)
+
+
+## The bounds, in [param root]'s axes, of the shown solid parts under [param node], placed at [param place].
+static func _bounds(node: Node, root: Node3D, place: Transform3D, bounds: AABB) -> AABB:
+	for child: Node in node.get_children():
+		var part := child as Node3D
+		if part == null or not part.visible or part.name == COVER: continue
+		var at := place * part.transform
+		var geometry := part as MeshInstance3D
+		if geometry != null and geometry.mesh != null and is_solid(geometry, root):
+			var box := at * geometry.get_aabb()
+			bounds = box if bounds.size == Vector3.ZERO else bounds.merge(box)
+		bounds = _bounds(part, root, at, bounds)
+	return bounds
+
+
+static func _unit_box() -> BoxMesh:
+	if _cover_box == null: _cover_box = BoxMesh.new()
+	return _cover_box
+
+
+## Writes the farthest depth wherever anything stands before it, and no colour: passing only where it is
+## farther than what is there, with the vertices put on the far plane.
+static func _cover_material() -> ShaderMaterial:
+	if _cover_look != null: return _cover_look
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, depth_test_inverted, depth_draw_always, cull_front, shadows_disabled, fog_disabled;
+void vertex() {
+	vec4 clip = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION = vec4(clip.xy, 0.0, clip.w);
+}
+void fragment() {
+	ALBEDO = vec3(0.0);
+	ALPHA = 0.0;
+}
+"""
+	_cover_look = ShaderMaterial.new()
+	_cover_look.shader = shader
+	_cover_look.render_priority = Material.RENDER_PRIORITY_MAX
+	return _cover_look
 
 
 ## Gives [param label] the colour [param color] as [method paint] left it:
@@ -110,7 +205,10 @@ static func raise(geometry: GeometryInstance3D, enabled: bool, root: Node3D = nu
 		var front := 0.0
 		if root != null and root != geometry and root.is_inside_tree() and geometry.is_inside_tree():
 			front = (root.global_transform.affine_inverse() * geometry.global_transform * geometry.get_aabb().get_center()).z
-		geometry.sorting_offset += TOP_SORTING + front * DEPTH_SORTING + (TEXT_SORTING if label != null else 0.0)
+		var text := TEXT_SORTING if label != null else 0.0
+		if root == null or not root.has_meta(SOLID): geometry.sorting_offset += TOP_SORTING + front * DEPTH_SORTING + text
+		elif is_solid(geometry, root): geometry.sorting_offset += SOLID_SORTING
+		else: geometry.sorting_offset += TOP_SORTING + front * DEPTH_SORTING * SOLID_ORDER + text
 		if label != null: label.no_depth_test = true
 		return
 	var before: Vector2 = geometry.get_meta(&"untop")
@@ -123,12 +221,16 @@ static func raise(geometry: GeometryInstance3D, enabled: bool, root: Node3D = nu
 ## a copy, lighter, darker or skipping the depth test, made once and kept in its meta.
 static func variant(material: Material, paint_as: int) -> Material:
 	if material == null or paint_as == PLAIN: return material
-	var key := &"focus_lit" if paint_as == LIT else &"focus_dark" if paint_as == DARK else &"focus_top"
+	if paint_as == RAISED and material.render_priority == Material.RENDER_PRIORITY_MAX: return material
+	var key := &"focus_lit" if paint_as == LIT else &"focus_dark" if paint_as == DARK else &"focus_raised" if paint_as == RAISED else &"focus_top"
 	if material.has_meta(key): return material.get_meta(key)
 	var copy := material.duplicate() as Material
-	for meta: StringName in [&"focus_lit", &"focus_dark", &"focus_top"]:
+	for meta: StringName in [&"focus_lit", &"focus_dark", &"focus_top", &"focus_raised"]:
 		if copy.has_meta(meta): copy.remove_meta(meta)
-	if copy is BaseMaterial3D:
+	if paint_as == RAISED:
+		copy.render_priority = Material.RENDER_PRIORITY_MAX
+		if copy is BaseMaterial3D: (copy as BaseMaterial3D).depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	elif copy is BaseMaterial3D:
 		var standard := copy as BaseMaterial3D
 		if paint_as == TOP:
 			standard.no_depth_test = true

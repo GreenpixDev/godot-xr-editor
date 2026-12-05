@@ -19,8 +19,10 @@ const FREE := INF
 
 ## The angle of each of [param count] ports: [param wanted][i] where its wires pull it ([constant FREE] for
 ## none), [param pinned][i] true where that angle is pinned and stays. [param fixed] lays them in their
-## order at a step of 90° (360° / n past four) from the first face instead (Belt ports Fixed).
-static func lay(wanted: PackedFloat32Array, pinned: PackedByteArray, count: int, fixed: bool = false) -> PackedFloat32Array:
+## order at a step of 90° (360° / n past four) from the first face instead (Belt ports Fixed). The corners a
+## port without a wire takes are those of a box [param half] wide each way in X and Z: a square's unless
+## the node's sides are stretched apart (D-189).
+static func lay(wanted: PackedFloat32Array, pinned: PackedByteArray, count: int, fixed: bool = false, half: Vector2 = Vector2.ONE) -> PackedFloat32Array:
 	var angles := PackedFloat32Array()
 	angles.resize(count)
 	if count == 0: return angles
@@ -35,7 +37,7 @@ static func lay(wanted: PackedFloat32Array, pinned: PackedByteArray, count: int,
 		angles[index] = wanted[index] if placed[index] else 0.0
 	for index: int in count:
 		if placed[index]: continue
-		angles[index] = _free_angle(angles, placed, index)
+		angles[index] = _free_angle(angles, placed, index, half)
 		placed[index] = true
 	var least := minf(LEAST, TAU / count)
 	if count * LEAST >= TAU:
@@ -75,14 +77,14 @@ static func index_pinned(pinned: PackedByteArray, index: int) -> bool:
 	return index < pinned.size() and pinned[index] != 0
 
 
-## Where a port without a wire goes: on a corner (45° off a face) when no port is placed yet, the
-## [param index]th corner; else into the widest gap between the placed ones, on its corner if that
-## leaves [constant LEAST] on both sides, in its middle otherwise.
-static func _free_angle(angles: PackedFloat32Array, placed: Array[bool], index: int) -> float:
+## Where a port without a wire goes: on a corner of the box [param half] wide when no port is placed yet,
+## the [param index]th corner; else into the widest gap between the placed ones, on the corner of its
+## middle's quarter if that leaves [constant LEAST] on both sides, in its middle otherwise.
+static func _free_angle(angles: PackedFloat32Array, placed: Array[bool], index: int, half: Vector2) -> float:
 	var taken := PackedFloat32Array()
 	for other: int in angles.size():
 		if placed[other]: taken.append(fposmod(angles[other], TAU))
-	if taken.is_empty(): return PI * 0.25 + index * PI * 0.5
+	if taken.is_empty(): return corner_angle(index, half)
 	taken.sort()
 	var best := -1.0
 	var low := 0.0
@@ -92,9 +94,18 @@ static func _free_angle(angles: PackedFloat32Array, placed: Array[bool], index: 
 			best = high - taken[at]
 			low = taken[at]
 	var middle := low + best * 0.5
-	var corner := PI * 0.25 + roundf((middle - PI * 0.25) / (PI * 0.5)) * PI * 0.5
+	var corner := corner_angle(int(roundf((middle - PI * 0.25) / (PI * 0.5))), half)
 	if corner - low >= LEAST and low + best - corner >= LEAST: return corner
 	return middle
+
+
+## The angle of corner [param index] of a box [param half] wide each way in X and Z: the corner of quarter
+## [param index] counted from +Z towards +X, a whole turn more for each four.
+static func corner_angle(index: int, half: Vector2) -> float:
+	var first := atan2(half.x, half.y)
+	var quarter := posmod(index, 4)
+	var turn := TAU * float((index - quarter) / 4)
+	return turn + (first if quarter == 0 else PI - first if quarter == 1 else PI + first if quarter == 2 else TAU - first)
 
 
 ## The angle that points along [param direction] (in the node's axes), [constant FREE] when it has no

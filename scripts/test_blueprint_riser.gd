@@ -86,6 +86,10 @@ func _test_belts() -> void:
 	_check(is_zero_approx(held[0]) and held[1] >= XRERiserBelts.LEAST - 0.001, "a pinned port stays, the floating one moves off it")
 	var corner := XRERiserBelts.lay(PackedFloat32Array([free]), PackedByteArray(), 1)
 	_check(is_equal_approx(corner[0], PI * 0.25), "a lone port without a wire stands on a corner")
+	var oblong := XRERiserBelts.lay(PackedFloat32Array([free]), PackedByteArray(), 1, false, Vector2(0.09, 0.045))
+	_check(is_equal_approx(oblong[0], atan2(0.09, 0.045)), "on a node stretched apart, on its rectangle's corner: %.1f°" % rad_to_deg(oblong[0]))
+	_check(is_equal_approx(XRERiserBelts.corner_angle(5, Vector2.ONE), TAU + PI * 0.75) and is_equal_approx(XRERiserBelts.corner_angle(-1, Vector2.ONE), -PI * 0.25),
+			"a square's corners stay 90° apart from 45°")
 	var gap := XRERiserBelts.lay(PackedFloat32Array([0.0, free]), PackedByteArray(), 2)
 	_check(absf(angle_difference(gap[0], gap[1])) > PI * 0.5, "a port without a wire goes into the widest gap")
 	var eight := PackedFloat32Array()
@@ -1199,6 +1203,7 @@ func _test_stretch(doc: XREBlueprintDocument) -> void:
 	doc.undo()
 	_canvas.rebuild(doc.graph)
 	_test_widen(doc)
+	_test_front(doc)
 	var value := {"kind": "value", "params": {"value": 1.0}}
 	_check(not XREBlueprintRiser.can_stretch(value, [], [], s.DIE_AND_SENSOR), "a value doesn't stretch")
 	# Carried onto its side, a node's names turn; let go, they stay turned.
@@ -1297,6 +1302,59 @@ func _test_widen(doc: XREBlueprintDocument) -> void:
 	doc.undo()
 	doc.undo()
 	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+	# A node of its own, unwired, widened: its free belt pins stand on its rectangle's corners.
+	doc.add_block("for_each", Vector2(1800, 1400))
+	var loose := int((doc.graph.nodes.back() as Dictionary)["id"])
+	_canvas.rebuild(doc.graph)
+	var lone := _card(loose)
+	_canvas.preview_widen(loose, Vector2(0.09, 0.0), lone.node.global_position)
+	var belted := 0
+	var cornered := 0
+	for pin: XREBlueprintRiser.Pin in lone.riser.pins:
+		if pin.mode != XREBlueprintRiser.Mode.BELT or not pin.input: continue
+		belted += 1
+		for quarter: int in 4:
+			if absf(angle_difference(pin.angle, XRERiserBelts.corner_angle(quarter, lone.riser.half))) < 0.001: cornered += 1
+	_check(belted > 0 and cornered == belted and lone.riser.half.x > lone.riser.half.y,
+			"a widened node's free belt pins stand on its corners: %d of %d" % [cornered, belted])
+	_canvas.preview_transform(loose, lone.node.transform)
+	_canvas.end_stretch()
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+
+
+## Focus Front on a node with volume (D-191): its parts keep their depth test and are drawn after a cover
+## that takes the depth under it back; its text stays over them; out of focus it is as before.
+func _test_front(doc: XREBlueprintDocument) -> void:
+	var id := set_card_of(doc).id
+	var modes := _canvas.get_focus_modes()
+	_canvas.set_focus_modes(XREFeatureSettings.FRONT, XREFeatureSettings.DIM)
+	var card := _card(id)
+	var plain := card.mesh.material_override
+	var order := card.mesh.sorting_offset
+	_canvas.set_focus(Vector3i(id, -1, -1))
+	var body := card.mesh.material_override as StandardMaterial3D
+	var edges := card.frame.material_override as StandardMaterial3D
+	var cover := card.node.get_node_or_null(NodePath(XREBlueprintFocus.COVER)) as MeshInstance3D
+	_check(body != null and not body.no_depth_test and edges != null and not edges.no_depth_test, "Front: a solid node keeps its depth test")
+	_check(cover != null and cover.visible and cover.sorting_offset < card.mesh.sorting_offset and card.mesh.sorting_offset < XREBlueprintFocus.TOP_SORTING,
+			"Front: its cover is drawn before its parts, they before what lies over them")
+	var texts := card.node.find_children("*", "Label3D", true, false)
+	var over := 0
+	for label: Node in texts:
+		if (label as Label3D).no_depth_test and (label as Label3D).sorting_offset > card.mesh.sorting_offset: over += 1
+	_check(not texts.is_empty() and over == texts.size(), "Front: its text lies over its parts: %d of %d" % [over, texts.size()])
+	if cover == null: return
+	var covered := cover.transform * AABB(Vector3.ONE * -0.5, Vector3.ONE)
+	_check(covered.encloses(card.mesh.transform * card.mesh.get_aabb()), "Front: the cover holds the body: %s" % covered)
+	_canvas.preview_widen(id, Vector2(0.05, 0.0), card.node.global_position)
+	var wider := cover.transform * AABB(Vector3.ONE * -0.5, Vector3.ONE)
+	_check(wider.size.x > covered.size.x + 0.04, "Front: the cover widens with the node: %.3f, %.3f" % [covered.size.x, wider.size.x])
+	_canvas.preview_transform(id, card.node.transform)
+	_canvas.end_stretch()
+	_canvas.set_focus(Vector3i(-1, -1, -1))
+	_check(not cover.visible and card.mesh.material_override == plain and is_equal_approx(card.mesh.sorting_offset, order), "Front: out of focus as before")
+	_canvas.set_focus_modes(modes[0], modes[1])
 
 
 ## With each kind of ports, every node that stretches: stretched in the hands, taller or wider and deeper, it

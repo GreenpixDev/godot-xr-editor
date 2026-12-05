@@ -1584,7 +1584,7 @@ func _lay_belt(card: Card) -> void:
 		pinned[side].append(1 if pin.pinned else 0)
 		belts[side].append(pin)
 	for side: int in 2:
-		var angles := XRERiserBelts.lay(wanted[side], pinned[side], belts[side].size(), _belt_mode == XREFeatureSettings.FIXED)
+		var angles := XRERiserBelts.lay(wanted[side], pinned[side], belts[side].size(), _belt_mode == XREFeatureSettings.FIXED, parts.half)
 		for index: int in belts[side].size():
 			var pin: XREBlueprintRiser.Pin = belts[side][index]
 			# Within a degree it stays as it is: no merge again for a hair.
@@ -1975,12 +1975,13 @@ func _preview_size(card: Card, stretch: float, widen: Vector2, middle: Vector3) 
 	card.held_frame = Engine.get_process_frames()
 	var starts := _stretching != id
 	_stretching = id
-	if not (is_equal_approx(stretch, card.riser.stretch) and widen.is_equal_approx(card.riser.widen)):
-		XREBlueprintRiser.stretch_to(card, card.riser, stretch, widen)
+	var sized := not (is_equal_approx(stretch, card.riser.stretch) and widen.is_equal_approx(card.riser.widen))
+	if sized: XREBlueprintRiser.stretch_to(card, card.riser, stretch, widen)
 	card.node.global_position = middle
 	if starts and _loose.has(id): _loose[id] = false
 	_lay_held([id])
 	if starts: _merge_card(card)
+	if sized: XREBlueprintFocus.lay_cover(card.node)
 	update_wires()
 
 
@@ -2198,6 +2199,7 @@ func _add_riser_node(card: Card, graph: XREBlueprintGraph, block: Dictionary) ->
 	_riser_options.variables = _variable_mode == XREFeatureSettings.BOXES
 	_riser_options.class_icon = _class_icon
 	card.riser = XREBlueprintRiser.build(card, graph, block, inputs, outputs, _riser_options)
+	card.node.set_meta(XREBlueprintFocus.SOLID, true)
 	card.normal = card.mesh.material_override
 	card.fixed = block.get("kind") in ["entry", "return"]
 	card.plus = Node3D.new()
@@ -3585,6 +3587,7 @@ func sync_placement(graph: XREBlueprintGraph) -> bool:
 	for card: Card in stretched:
 		if _loose.has(card.id): _loose[card.id] = false
 		_merge_card(card)
+		XREBlueprintFocus.lay_cover(card.node)
 	update_wires()
 	return true
 
@@ -3685,6 +3688,7 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 			if _loose.has(id): _loose[id] = false
 		_lay_held([id])
 		_face_riser(card)
+		XREBlueprintFocus.lay_cover(card.node)
 	update_wires()
 
 
@@ -4215,6 +4219,8 @@ func _paint_frame(card: Card) -> void:
 	var base := _flash_frame if card.flash else _selected_material if _selected.has(card.id) else _focus_frame if card.look.x == XREBlueprintFocus.LIT else card.frame_material
 	# A flash isn't darkened out of focus: it is there to be seen.
 	var paint := card.look.x if card.look.x == XREBlueprintFocus.TOP or (card.look.x == XREBlueprintFocus.DARK and not card.flash) else XREBlueprintFocus.PLAIN
+	# A node with volume keeps its depth test over everything (D-191).
+	if paint == XREBlueprintFocus.TOP and card.riser != null: paint = XREBlueprintFocus.RAISED
 	card.frame.material_override = XREBlueprintFocus.variant(base, paint)
 	_merge_if_changed(card)
 

@@ -907,6 +907,31 @@ func _shot_feedback(head: Vector3) -> void:
 		_aim(Vector3(-50, 0, 0), Vector3.BACK)
 		features.set_value(XREFeatureSettings.FOCUS, focus, false)
 		await _frames(12)
+		# Front from below, level and from behind (D-191): nothing of the node shows through itself.
+		var turned := _riser_card(chosen).node.global_basis.z.normalized()
+		for view: Array in [["below", (turned + Vector3.DOWN * 0.8).normalized()], ["level", turned], ["behind", (-turned + Vector3.UP * 0.5).normalized()]]:
+			var seen := _riser_card(chosen).node
+			_aim(seen.global_position, turned)
+			await _frames(12)
+			await _shot_node(chosen, "59_front_%s" % (view[0] as String), view[1] as Vector3, 0.34)
+			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		# And over the nearest other node, looked at through it: still over everything.
+		var own_at := _riser_card(chosen).node.global_position
+		var nearest: XREBlueprintCanvas.Card = null
+		for other: XREBlueprintCanvas.Card in canvas.get("_cards") as Array:
+			if other.id == chosen or other.riser == null: continue
+			if nearest == null or other.node.global_position.distance_to(own_at) < nearest.node.global_position.distance_to(own_at): nearest = other
+		if nearest != null:
+			var through := (nearest.node.global_position - own_at).normalized()
+			_aim(own_at, turned)
+			await _frames(12)
+			_look(nearest.node.global_position + through * 0.3, own_at)
+			await _frames(4)
+			await _shot("59_front_through")
+			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+			await _frames(12)
+			await _shot("59_front_through_off")
+		await _frames(12)
 	var loop := _riser_card(each)
 	if loop != null:
 		var facing := loop.node.global_basis.z.normalized()
@@ -926,6 +951,13 @@ func _shot_feedback(head: Vector3) -> void:
 		toward = toward.normalized() if not toward.is_zero_approx() else Vector3.BACK
 		_look(at + toward * 0.45 + Vector3.UP * 0.12, at)
 		await _shot("55_box_%d" % shown)
+		# Under the ray, from above: a box is a solid too (D-191).
+		_aim(at, toward)
+		_look(at + toward * 0.2 + Vector3.UP * 0.22, at)
+		await _frames(12)
+		await _shot("59_front_box_%d" % shown)
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		await _frames(4)
 		shown += 1
 	_look(head, canvas.global_position)
 	await _shot("55_graph")

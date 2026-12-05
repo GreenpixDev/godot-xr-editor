@@ -330,6 +330,7 @@ func _add_solid(box: Box, expression: String) -> void:
 	var color := XREBlueprintCanvas.type_color(box.category)
 	var size := SOLID_SIZE
 	box.extent = size
+	box.node.set_meta(XREBlueprintFocus.SOLID, true)
 	var body := BoxMesh.new()
 	body.size = size
 	box.node.add_child(XRERig.create_vr_mesh(body, XREBlueprintCanvas.shared_material(SOLID_BODY, true)))
