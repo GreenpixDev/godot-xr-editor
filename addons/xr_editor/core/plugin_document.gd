@@ -17,6 +17,8 @@ extends XREDocument
 const SEPARATE_EXECUTABLE_DIR := "res://build/xre_play"
 ## File of the feature settings ([member XREDocument.features]) in the project's .godot/editor/.
 const FEATURES_FILE := "xr_editor_features.cfg"
+## The file of the feature presets (D-193), beside the settings'.
+const PRESETS_FILE := "xr_editor_presets.cfg"
 ## Ids of Undo and Redo in the editor's Scene menu: EditorNode's EDIT_UNDO and
 ## EDIT_REDO in 4.7.2, which picking them sends to EditorNode::_menu_option.
 const _EDIT_UNDO := 13
@@ -36,8 +38,12 @@ var _scene_changed_frame := -1
 func _init(plugin: EditorPlugin) -> void:
 	_plugin = plugin
 	# Per project and machine, outside git: the researcher sets the variant on the study's computer.
-	features = XREFeatureSettings.new(EditorInterface.get_editor_paths().get_project_settings_dir().path_join(FEATURES_FILE))
+	var settings_dir := EditorInterface.get_editor_paths().get_project_settings_dir()
+	features = XREFeatureSettings.new(settings_dir.path_join(FEATURES_FILE))
 	print("XR Editor: features ", features.describe())
+	# The presets beside them; a new file starts with "3D" and "Cards" from the settings as they are (D-193).
+	presets = XREFeaturePresets.new(settings_dir.path_join(PRESETS_FILE))
+	presets.seed(features)
 	EditorInterface.get_selection().selection_changed.connect(selection_changed.emit)
 	EditorInterface.get_resource_filesystem().filesystem_changed.connect(files_changed.emit)
 	plugin.scene_changed.connect(_on_scene_changed)

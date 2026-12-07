@@ -1439,6 +1439,27 @@ func set_value(key: StringName, value: StringName, persist := true) -> bool:
 	return true
 
 
+## Sets every setting of [param values] (key to value) that has another value now, and saves once, for a
+## preset (D-193). Unknown keys and values are left. Returns the keys that changed, in definition order,
+## after all are set; [signal changed] is emitted for each of them.
+func set_values(values: Dictionary) -> Array[StringName]:
+	var keys: Array[StringName] = []
+	for key: StringName in DEFINITIONS:
+		if not key in values:
+			continue
+		var value: StringName = values[key]
+		if not value in get_values(key) or get_value(key) == value:
+			continue
+		_values[key] = value
+		keys.append(key)
+	if keys.is_empty():
+		return keys
+	_save()
+	for key: StringName in keys:
+		changed.emit(key)
+	return keys
+
+
 ## The layout a runtime gets until the user picks one: the standalone headset's
 ## own, SteamVR's, otherwise Meta Link's. [param runtime_name] is
 ## [code]XRRuntimeName[/code] of the OpenXR system info.

@@ -55,6 +55,12 @@ var prepare_copy: Callable
 ## Variants of features under study (D-039), shared by every tool and panel.
 ## Read them here; switch them with [method set_feature].
 var features := XREFeatureSettings.new()
+## The named sets of those variants' values (D-193): apply, save, rename and delete them here.
+var presets := XREFeaturePresets.new()
+## Optional: asks the player for a text, as a preset's name: [code]ask_text.call(title, text, done)[/code] shows
+## [param text] to edit and calls [param done] with the new text once the player is through; not at all
+## if they leave it. Set by the VR tools ([XRETextPrompt]); unset, the one who asks takes [param text] as it is.
+var ask_text: Callable
 ## What was done in the headset, to undo and redo there (D-087).
 var history := XREHistory.new()
 
@@ -133,6 +139,49 @@ func reset_features(keys: Array[StringName], source: Source) -> int:
 	if count > 0:
 		_record(&"reset_features", source, [])
 	return count
+
+
+## Puts every feature setting to the values of preset [param name] ([member presets]) and records one
+## [code]&"apply_preset"[/code] operation, undone in one step (D-193). False, and nothing recorded, for an
+## unknown preset or one whose values are the current ones.
+func apply_preset(name: String, source: Source) -> bool:
+	if not presets.has_preset(name):
+		return false
+	var before := XREFeaturePresets.snapshot(features)
+	var after := presets.get_values(name)
+	if not _switch_features(after):
+		return false
+	print("XR Editor: preset %s" % name)
+	_record(&"apply_preset", source, [])
+	history.record(XREHistory.Kind.SETTINGS, "Preset %s" % name, _switch_features.bind(before), _switch_features.bind(after))
+	return true
+
+
+## Keeps the feature settings as they are as preset [param name], a new one or the one of that name put
+## over, and records one [code]&"save_preset"[/code] operation. False for an empty name.
+func save_preset(name: String, source: Source) -> bool:
+	if not presets.save(name, XREFeaturePresets.snapshot(features)):
+		return false
+	print("XR Editor: preset %s saved" % XREFeaturePresets.clean(name))
+	_record(&"save_preset", source, [])
+	return true
+
+
+## Gives preset [param name] the name [param new_name] and records one [code]&"rename_preset"[/code]
+## operation. False if it can't be ([method XREFeaturePresets.rename]).
+func rename_preset(name: String, new_name: String, source: Source) -> bool:
+	if not presets.rename(name, new_name):
+		return false
+	_record(&"rename_preset", source, [])
+	return true
+
+
+## Takes preset [param name] away and records one [code]&"delete_preset"[/code] operation. False if it is unknown.
+func delete_preset(name: String, source: Source) -> bool:
+	if not presets.remove(name):
+		return false
+	_record(&"delete_preset", source, [])
+	return true
 
 
 ## Gives the controls layout back to the runtime (D-050), the custom bindings
@@ -506,6 +555,15 @@ func _switch_feature(key: StringName, value: StringName) -> bool:
 		return false
 	print("XR Editor: feature %s = %s" % [key, value])
 	return true
+
+
+## Sets the settings of [param values] ([method XREFeatureSettings.set_values]), for a preset, its undo and its
+## redo; the editor's log gets each value that changed.
+func _switch_features(values: Dictionary) -> bool:
+	var keys := features.set_values(values)
+	for key: StringName in keys:
+		print("XR Editor: feature %s = %s" % [key, features.get_value(key)])
+	return not keys.is_empty()
 
 
 ## Puts back the controls [param controls] ([method XREFeatureSettings.get_controls]), for undo and redo.

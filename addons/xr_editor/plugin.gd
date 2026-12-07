@@ -34,6 +34,7 @@ var _panels: XREPanels
 var _blueprints: XREBlueprints
 var _manipulator: XREManipulator
 var _shortcut: XREObjectShortcut
+var _prompt: XRETextPrompt
 var _counter: XRESelectionCounter
 var _clipboard: XREClipboard
 var _play_mode: XREPlayMode
@@ -156,6 +157,11 @@ func _add_tools(rig: XRERig) -> void:
 	_shortcut.blueprint_requested.connect(_blueprints.open_selected)
 	_manipulator.shortcut_requested.connect(_shortcut.open)
 	rig.add_child(_shortcut)
+	# The keyboard that asks for a preset's name, for the Settings window (D-193).
+	_prompt = XRETextPrompt.new(rig, EditorInterface.get_editor_theme())
+	_prompt.name = "XRETextPrompt"
+	document.ask_text = _prompt.ask
+	rig.add_child(_prompt)
 	_counter.set_sources(_manipulator, _blueprints)
 	_clipboard.set_sources(_blueprints, _icons)
 	_play_mode = XREPlayMode.new(document, _session, rig)
@@ -208,6 +214,8 @@ func _forget_tools() -> void:
 	_blueprints = null
 	_manipulator = null
 	_shortcut = null
+	_prompt = null
+	if document != null: document.ask_text = Callable()
 	_counter = null
 	_clipboard = null
 	_play_mode = null

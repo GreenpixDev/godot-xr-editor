@@ -820,6 +820,30 @@ func _shot_stretch(head: Vector3) -> void:
 	await _frames(4)
 
 
+## XRE_SHOT_ONLY=presets: the Settings window before the head with the chip of the preset in use, then with
+## the menu of presets open and the delete of a row asked (D-193). The presets are the document's, as saved.
+func _shot_presets(head: Vector3) -> void:
+	var panels := _service.panels
+	if panels == null:
+		print("shot_blueprint_vr: no panels")
+		return
+	var window := panels.open_window(XRESettingsTab)
+	var ahead := head - _rig.camera.global_basis.z.normalized() * 0.8
+	window.global_transform = Transform3D(XREPanels.facing(ahead, head, Vector3.UP), ahead)
+	_look(head, ahead)
+	var tab := window.tab as XRESettingsTab
+	await _frames(12)
+	print("shot_blueprint_vr: presets %s, the chip says %s" % [_document.presets.get_names(), tab.get_presets_text()])
+	await _shot("61_presets_chip")
+	tab.get_presets_toggle().button_pressed = true
+	var names := _document.presets.get_names()
+	if not names.is_empty(): tab.get_preset_button(names[0], XRESettingsTab.PRESET_DELETE).pressed.emit()
+	await _frames(12)
+	print("shot_blueprint_vr: row notes %s / %s" % [tab.get_preset_note(names[0]) if not names.is_empty() else "", tab.get_preset_note(names[1]) if names.size() > 1 else ""])
+	await _shot("61_presets_menu")
+	tab.get_presets_toggle().button_pressed = false
+
+
 ## XRE_SHOT_ONLY=feedback: what the author's headset notes of 2026-12-05 changed, on the open graph with
 ## connectors, Tags only and Variables as boxes — the node with the longest name widened until a face shows it,
 ## wider and deeper; a For Each added and widened, its loop with its side; a wired node on its side under the
@@ -1258,8 +1282,9 @@ func _run() -> void:
 	var start := _service.blueprint.history.get_version()
 	# XRE_SHOT_ONLY=pins shoots only the cards whose pins change (D-140).
 	# XRE_SHOT_ONLY=functions shoots only the graph's own functions (docs/blueprint_functions.md).
-	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors", "stretch", "feedback"]:
+	if OS.get_environment("XRE_SHOT_ONLY") in ["pins", "probe", "keyboard", "collections", "functions", "stats", "riser", "connectors", "stretch", "feedback", "presets"]:
 		match OS.get_environment("XRE_SHOT_ONLY"):
+			"presets": await _shot_presets(head)
 			"riser": await _shot_riser(head)
 			"stretch": await _shot_stretch(head)
 			"feedback": await _shot_feedback(head)

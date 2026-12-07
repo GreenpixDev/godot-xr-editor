@@ -30,6 +30,7 @@ run -s res://scripts/test_play_mode.gd # tests XREPlayMode and the game's way ba
 run -s res://scripts/test_panels.gd # tests XREPanels, its tabs and XREInspectorProxy with fake controllers
 run -s res://scripts/test_simulator.gd # tests XRESimulator: keyboard and mouse in, head and hands out
 run -s res://scripts/test_history.gd # tests XREHistory, undo of settings and the selection, and XREUndo's buttons
+run -s res://scripts/test_presets.gd # tests the feature presets and what the document does with them
 run -s res://scripts/test_blueprints.gd # tests standalone visual scripting and generated runtime code
 run -s res://scripts/test_blueprint_picking.gd # tests card edges, sides and ports against their visible geometry
 run -s res://scripts/test_blueprint_wires.gd # tests Bezier wires: port attachment, exit directions, smoothness, stability
@@ -46,11 +47,11 @@ if grep -E "SCRIPT ERROR|ERROR:|WARNING:|: FAILED" "$log"; then
 	exit 1
 fi
 # A test run that died or hung prints no summary.
-for test in test_tools test_controller_model test_play_mode test_panels test_simulator test_history test_inspector test_blueprints test_blueprint_picking test_blueprint_wires test_blueprint_riser test_blueprint_editor test_blueprint_vr; do
+for test in test_tools test_controller_model test_play_mode test_panels test_simulator test_history test_presets test_inspector test_blueprints test_blueprint_picking test_blueprint_wires test_blueprint_riser test_blueprint_editor test_blueprint_vr; do
 	if ! grep -q "$test: 0 of [0-9]* checks failed" "$log"; then
 		echo "check: FAILED, $test didn't finish" >&2
 		exit 1
 	fi
 done
-grep -E "parse_all:|test_tools:|test_controller_model:|test_play_mode:|test_panels:|test_simulator:|test_history:|test_inspector:|test_blueprints:|test_blueprint_picking:|test_blueprint_wires:|test_blueprint_riser:|test_blueprint_editor:|test_blueprint_vr:" "$log"
+grep -E "parse_all:|test_tools:|test_controller_model:|test_play_mode:|test_panels:|test_simulator:|test_history:|test_presets:|test_inspector:|test_blueprints:|test_blueprint_picking:|test_blueprint_wires:|test_blueprint_riser:|test_blueprint_editor:|test_blueprint_vr:" "$log"
 echo "check: OK"

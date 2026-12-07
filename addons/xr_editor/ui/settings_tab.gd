@@ -33,6 +33,15 @@ extends XREPanelTab
 const CAPTURE_SEC := 5.0
 ## What a binding button says while it waits.
 const PRESS_TEXT := "Press a button…"
+## The buttons of a preset's row in the menu of presets (D-193): put it on, keep the settings as it, give it
+## another name, take it away.
+const PRESET_APPLY := &"apply"
+const PRESET_UPDATE := &"update"
+const PRESET_RENAME := &"rename"
+const PRESET_DELETE := &"delete"
+## What the chip says while no preset has the settings as they are.
+const CUSTOM_TEXT := "Custom"
+
 ## How long a reset waits for its second click, in seconds.
 const CONFIRM_SEC := 3.0
 ## A setting with this many values or more picks one from a list under its row.
@@ -102,6 +111,20 @@ var _rebuild := false
 var _crumb: Label
 var _reset_toggle: Button
 var _menu: PanelContainer
+## The header's chip with the preset in use (D-193), the menu it opens, and the menu's rows: for each preset
+## its row and the buttons of its row ([constant PRESET_APPLY], [constant PRESET_UPDATE], [constant PRESET_RENAME],
+## [constant PRESET_DELETE]), and Save as.
+var _presets_toggle: Button
+var _presets_menu: PanelContainer
+var _presets_rows: VBoxContainer
+var _preset_buttons: Dictionary[String, Dictionary] = {}
+var _preset_notes: Dictionary[String, Label] = {}
+var _preset_save: Button
+## What the rows were made for: the names, the one in use, the one waiting for its second click.
+var _presets_shown: Array = []
+## The preset whose delete waits for its second click, or empty, and until when.
+var _preset_armed := ""
+var _preset_armed_until_usec := 0
 var _reset_buttons: Dictionary[StringName, Button] = {}
 var _reset_labels: Dictionary[StringName, Label] = {}
 var _reset_notes: Dictionary[StringName, Label] = {}
@@ -160,6 +183,7 @@ func _init(document: XREDocument) -> void:
 	add_theme_constant_override(&"separation", 0)
 	# Freed with the tab: the connection goes with it.
 	_document.features.changed.connect(_on_feature_changed)
+	_document.presets.changed.connect(mark_dirty)
 	_build_page()
 
 
@@ -424,6 +448,7 @@ func _refresh() -> void:
 	if _subsections != null:
 		_subsections.pick(_subsection_buttons[_group])
 	_refresh_reset()
+	_refresh_presets()
 	if _layouts != null:
 		_layouts.pick(_layout_buttons.get(features.get_layout()))
 	for action: StringName in _binding_buttons:
@@ -528,6 +553,11 @@ func _build_page() -> void:
 			_subsection_buttons, _rows, _names, _marks, _values, _needs, _segments, _switches, _pickers, _picker_values,
 			_picker_counts, _lists, _radios, _buttons, _layout_buttons, _binding_buttons, _binding_glyphs, _binding_labels]:
 		parts.clear()
+	_preset_buttons.clear()
+	_preset_notes.clear()
+	_presets_shown = []
+	_preset_save = null
+	_preset_armed = ""
 	_subsections = null
 	_layouts = null
 	_keys_label = null
@@ -590,6 +620,7 @@ func _build_page() -> void:
 			_add_setting(key)
 	_build_foot(page)
 	_build_menu(frame)
+	_build_presets_menu(frame)
 	_update_hint()
 	_refresh()
 
@@ -607,28 +638,43 @@ func _build_header(page: VBoxContainer) -> void:
 	_crumb.size_flags_horizontal = SIZE_EXPAND_FILL
 	_crumb.clip_text = true
 	header.add_child(_crumb)
-	_reset_toggle = Button.new()
-	_reset_toggle.name = "Reset"
-	_reset_toggle.text = "Reset ▾"
-	_reset_toggle.toggle_mode = true
-	_reset_toggle.focus_mode = FOCUS_NONE
-	_reset_toggle.add_theme_font_size_override(&"font_size", _px(13.0))
-	var pad := Vector4(12.0, 5.0, 12.0, 5.0)
-	_reset_toggle.add_theme_stylebox_override(&"normal", _box(Color(1.0, 1.0, 1.0, 0.0), 999.0, pad, BORDER_COLOR))
-	_reset_toggle.add_theme_stylebox_override(&"hover", _box(Color(1.0, 1.0, 1.0, 0.05), 999.0, pad, BORDER_COLOR))
-	for state: StringName in [&"pressed", &"hover_pressed"]:
-		_reset_toggle.add_theme_stylebox_override(state, _box(XRESegmentRow.PICKED_COLOR, 999.0, pad, XRESegmentRow.PICKED_COLOR))
-	_reset_toggle.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
-	for state: StringName in [&"font_color", &"font_hover_color"]:
-		_reset_toggle.add_theme_color_override(state, NAV_COLOR)
-	for state: StringName in [&"font_pressed_color", &"font_hover_pressed_color"]:
-		_reset_toggle.add_theme_color_override(state, XRESegmentRow.PICKED_TEXT_COLOR)
-	_reset_toggle.size_flags_vertical = SIZE_SHRINK_CENTER
+	# The preset in use, which opens the menu of presets (D-193), and Reset's.
+	_presets_toggle = _pill("Presets", "")
+	_presets_toggle.toggled.connect(func(on: bool) -> void:
+		_presets_menu.visible = on
+		if on: _reset_toggle.button_pressed = false
+		_preset_armed = ""
+		_refresh_presets())
+	header.add_child(_presets_toggle)
+	_reset_toggle = _pill("Reset", "Reset ▾")
 	_reset_toggle.toggled.connect(func(on: bool) -> void:
 		_menu.visible = on
+		if on: _presets_toggle.button_pressed = false
 		_armed = &""
 		_refresh_reset())
 	header.add_child(_reset_toggle)
+
+
+## A toggle in the header, a pill with an edge, named [param button_name]: it lights while its menu is open.
+func _pill(button_name: String, text: String) -> Button:
+	var pill := Button.new()
+	pill.name = button_name
+	pill.text = text
+	pill.toggle_mode = true
+	pill.focus_mode = FOCUS_NONE
+	pill.add_theme_font_size_override(&"font_size", _px(13.0))
+	var pad := Vector4(12.0, 5.0, 12.0, 5.0)
+	pill.add_theme_stylebox_override(&"normal", _box(Color(1.0, 1.0, 1.0, 0.0), 999.0, pad, BORDER_COLOR))
+	pill.add_theme_stylebox_override(&"hover", _box(Color(1.0, 1.0, 1.0, 0.05), 999.0, pad, BORDER_COLOR))
+	for state: StringName in [&"pressed", &"hover_pressed"]:
+		pill.add_theme_stylebox_override(state, _box(XRESegmentRow.PICKED_COLOR, 999.0, pad, XRESegmentRow.PICKED_COLOR))
+	pill.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
+	for state: StringName in [&"font_color", &"font_hover_color"]:
+		pill.add_theme_color_override(state, NAV_COLOR)
+	for state: StringName in [&"font_pressed_color", &"font_hover_pressed_color"]:
+		pill.add_theme_color_override(state, XRESegmentRow.PICKED_TEXT_COLOR)
+	pill.size_flags_vertical = SIZE_SHRINK_CENTER
+	return pill
 
 
 func _build_nav(body: HBoxContainer) -> void:
@@ -1037,6 +1083,185 @@ func _build_menu(frame: Control) -> void:
 		_reset_buttons[scope] = item
 		_reset_labels[scope] = label
 		_reset_notes[scope] = note
+
+
+## The menu of presets (D-193), over the page under the chip: a row for each preset, and Save as.
+func _build_presets_menu(frame: Control) -> void:
+	_presets_menu = PanelContainer.new()
+	_presets_menu.name = "PresetsMenu"
+	_presets_menu.visible = false
+	var style := _box(XRESegmentRow.TRACK_COLOR, 14.0, Vector4(6.0, 6.0, 6.0, 6.0), BORDER_COLOR)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	style.shadow_size = _px(12.0)
+	style.shadow_offset = Vector2(0.0, _px(6.0))
+	_presets_menu.add_theme_stylebox_override(&"panel", style)
+	_presets_menu.set_anchors_preset(PRESET_TOP_RIGHT)
+	_presets_menu.offset_left = -_px(MENU_WIDTH + 2.0)
+	_presets_menu.offset_right = -_px(2.0)
+	_presets_menu.offset_top = _px(38.0)
+	_presets_menu.offset_bottom = _px(38.0)
+	frame.add_child(_presets_menu)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override(&"separation", _px(2.0))
+	_presets_menu.add_child(column)
+	var head := _margin(10.0, 6.0, 10.0, 4.0)
+	head.add_child(_cap("Presets", 10.5))
+	column.add_child(head)
+	_presets_rows = VBoxContainer.new()
+	_presets_rows.name = "Rows"
+	_presets_rows.add_theme_constant_override(&"separation", _px(2.0))
+	column.add_child(_presets_rows)
+	_preset_save = _menu_button("SaveAs", "Save current as…")
+	_preset_save.pressed.connect(_on_preset_save)
+	column.add_child(_preset_save)
+
+
+## A button of a menu, [param text] on it in the menu's type.
+func _menu_button(button_name: String, text: String) -> Button:
+	var item := Button.new()
+	item.name = button_name
+	item.focus_mode = FOCUS_NONE
+	item.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
+	item.add_theme_stylebox_override(&"normal", _menu_item_style(Color(1.0, 1.0, 1.0, 0.0)))
+	item.add_theme_stylebox_override(&"hover", _menu_item_style(MENU_HOVER_COLOR))
+	item.add_theme_stylebox_override(&"pressed", _menu_item_style(MENU_HOVER_COLOR))
+	item.add_theme_font_size_override(&"font_size", _px(13.5))
+	for state: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_hover_pressed_color"]:
+		item.add_theme_color_override(state, TEXT_COLOR)
+	item.text = text
+	item.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	return item
+
+
+## Shows the preset in use on the chip, and the rows of the menu as the presets are.
+func _refresh_presets() -> void:
+	if _presets_toggle == null:
+		return
+	var presets := _document.presets
+	var current := presets.current_name(_document.features)
+	_presets_toggle.text = "%s ▾" % (current if not current.is_empty() else CUSTOM_TEXT)
+	var armed := _preset_armed if Time.get_ticks_usec() < _preset_armed_until_usec else ""
+	var shown: Array = [presets.get_names(), current, armed]
+	if shown == _presets_shown:
+		return
+	_presets_shown = shown
+	for child: Node in _presets_rows.get_children():
+		_presets_rows.remove_child(child)
+		child.queue_free()
+	_preset_buttons.clear()
+	_preset_notes.clear()
+	for name: String in presets.get_names():
+		var row := HBoxContainer.new()
+		row.name = name
+		row.add_theme_constant_override(&"separation", _px(2.0))
+		_presets_rows.add_child(row)
+		var apply := _menu_button("Apply", "")
+		apply.size_flags_horizontal = SIZE_EXPAND_FILL
+		apply.pressed.connect(_on_preset_apply.bind(name))
+		row.add_child(apply)
+		var inside := HBoxContainer.new()
+		inside.mouse_filter = MOUSE_FILTER_IGNORE
+		inside.set_anchors_preset(PRESET_FULL_RECT)
+		inside.offset_left = _px(10.0)
+		inside.offset_right = -_px(10.0)
+		inside.add_theme_constant_override(&"separation", _px(8.0))
+		apply.add_child(inside)
+		var label := _label(name, 13.5, TEXT_COLOR)
+		label.size_flags_horizontal = SIZE_EXPAND_FILL
+		label.clip_text = true
+		inside.add_child(label)
+		var waiting := name == armed
+		var note := _label("press again" if waiting else ("in use" if name == current else ""), 12.0, ARMED_NOTE_COLOR if waiting else HINT_COLOR)
+		inside.add_child(note)
+		_fit_height(apply, inside, 16.0)
+		var buttons := {PRESET_APPLY: apply}
+		for action: Array in [[PRESET_UPDATE, "↻", _on_preset_update], [PRESET_RENAME, "✎", _on_preset_rename], [PRESET_DELETE, "✕", _on_preset_delete]]:
+			var tool := _menu_button(String(action[0] as StringName).capitalize(), action[1] as String)
+			tool.alignment = HORIZONTAL_ALIGNMENT_CENTER
+			tool.custom_minimum_size.x = _px(34.0)
+			if action[0] == PRESET_DELETE and waiting:
+				tool.add_theme_stylebox_override(&"normal", _menu_item_style(ARMED_COLOR))
+			tool.pressed.connect((action[2] as Callable).bind(name))
+			row.add_child(tool)
+			buttons[action[0]] = tool
+		_preset_buttons[name] = buttons
+		_preset_notes[name] = note
+
+
+## Puts the settings to preset [param name].
+func _on_preset_apply(name: String) -> void:
+	_presets_toggle.button_pressed = false
+	_document.apply_preset(name, XREDocument.Source.PANEL)
+
+
+## Keeps the settings as they are as preset [param name].
+func _on_preset_update(name: String) -> void:
+	_document.save_preset(name, XREDocument.Source.PANEL)
+
+
+## Asks for another name for preset [param name].
+func _on_preset_rename(name: String) -> void:
+	_presets_toggle.button_pressed = false
+	_ask_text("Rename preset", name, func(text: String) -> void: _document.rename_preset(name, text, XREDocument.Source.PANEL))
+
+
+## The first click on a preset's ✕ asks; a second within [constant CONFIRM_SEC] takes it away.
+func _on_preset_delete(name: String) -> void:
+	var now := Time.get_ticks_usec()
+	if _preset_armed != name or now >= _preset_armed_until_usec:
+		_preset_armed = name
+		_preset_armed_until_usec = now + int(CONFIRM_SEC * 1000000.0)
+		if is_inside_tree():
+			get_tree().create_timer(CONFIRM_SEC).timeout.connect(_refresh_presets)
+		_refresh_presets()
+		return
+	_preset_armed = ""
+	_document.delete_preset(name, XREDocument.Source.PANEL)
+
+
+## Asks for a name for the settings as they are, a new preset.
+func _on_preset_save() -> void:
+	_presets_toggle.button_pressed = false
+	_ask_text("Name the preset", _document.presets.unique_name(), func(text: String) -> void: _document.save_preset(text, XREDocument.Source.PANEL))
+
+
+## Asks the player for a text with [member XREDocument.ask_text] (the headset's keyboard); without one, [param done]
+## is called with [param text] as it is.
+func _ask_text(title: String, text: String, done: Callable) -> void:
+	if _document.ask_text.is_valid():
+		_document.ask_text.call(title, text, done)
+	else:
+		done.call(text)
+
+
+## The chip that opens the menu of presets, which says the preset in use.
+func get_presets_toggle() -> Button:
+	return _presets_toggle
+
+
+## The menu of presets.
+func get_presets_menu() -> Control:
+	return _presets_menu
+
+
+## What the chip says: the preset in use, or [constant CUSTOM_TEXT].
+func get_presets_text() -> String:
+	return _presets_toggle.text.trim_suffix(" ▾") if _presets_toggle != null else ""
+
+
+## Button [param action] ([constant PRESET_APPLY] and the others) of preset [param name]'s row, or null.
+func get_preset_button(name: String, action: StringName) -> Button:
+	return (_preset_buttons.get(name, {}) as Dictionary).get(action) as Button
+
+
+## What preset [param name]'s row notes: "in use", "press again" or nothing.
+func get_preset_note(name: String) -> String:
+	return _preset_notes[name].text if name in _preset_notes else ""
+
+
+## Save current as… in the menu of presets.
+func get_preset_save_button() -> Button:
+	return _preset_save
 
 
 func _build_controls_page() -> void:

@@ -211,6 +211,7 @@ func _initialize() -> void:
 		_settings_tree_group,
 		_settings_tree_dimmed,
 		_settings_back_to_row,
+		_settings_presets,
 		_test_settings_hint,
 		_test_proxy,
 		_test_inspector_tab,
@@ -1255,6 +1256,49 @@ func _settings_dimmed() -> void:
 	_check(tab.get_subsection_row() == null and tab.get_button(XREFeatureSettings.SETTINGS_SUBSECTIONS, XREFeatureSettings.TREE) != null,
 			"Global has where the subsections show")
 	tab.get_button(XREFeatureSettings.SETTINGS_SUBSECTIONS, XREFeatureSettings.TREE).pressed.emit()
+
+
+## D-193: the chip says the preset in use or Custom; its menu puts a preset on, keeps the settings as one,
+## renames and deletes it (the second click), each as one operation; names are asked of the keyboard.
+func _settings_presets() -> void:
+	var tab := _settings_tab()
+	var features := _document.features
+	var presets := _document.presets
+	var style := XREFeatureSettings.NODE_STYLE
+	for name: String in presets.get_names(): presets.remove(name)
+	tab.call(&"_refresh")
+	_check(tab.get_presets_toggle() != null and tab.get_presets_text() == XRESettingsTab.CUSTOM_TEXT and tab.get_preset_save_button() != null, "no preset: the chip says Custom")
+	_operation_count = _operations.size()
+	_check(_document.save_preset("  A  ", XREDocument.Source.PANEL) and presets.get_names() == ["A"] and _operations.slice(_operation_count) == ["save_preset PANEL []"], "the settings are kept as a preset, one operation")
+	tab.call(&"_refresh")
+	_check(tab.get_presets_text() == "A" and tab.get_preset_note("A") == "in use" and tab.get_preset_button("A", XRESettingsTab.PRESET_APPLY) != null, "the chip says the preset in use, its row notes it")
+	_document.set_feature(style, XREFeatureSettings.CLASSIC, XREDocument.Source.TOOL)
+	tab.call(&"_refresh")
+	_check(tab.get_presets_text() == XRESettingsTab.CUSTOM_TEXT and tab.get_preset_note("A") == "", "a setting changed, no preset is in use")
+	_operation_count = _operations.size()
+	tab.get_preset_button("A", XRESettingsTab.PRESET_APPLY).pressed.emit()
+	_check(features.get_value(style) == XREFeatureSettings.ARCHETYPES and _operations.slice(_operation_count) == ["apply_preset PANEL []"], "a click on a preset puts the settings to it, one operation")
+	# Names come from the keyboard when there is one; the stand-in answers with the text and a 2.
+	var asked: Array[String] = []
+	_document.ask_text = func(title: String, text: String, done: Callable) -> void:
+		asked.append(title)
+		done.call(text + "2")
+	_operation_count = _operations.size()
+	tab.get_preset_button("A", XRESettingsTab.PRESET_RENAME).pressed.emit()
+	_check(presets.get_names() == ["A2"] and asked == ["Rename preset"] and _operations.slice(_operation_count) == ["rename_preset PANEL []"], "Rename asks for the name and gives it, one operation")
+	tab.call(&"_refresh")
+	tab.get_preset_save_button().pressed.emit()
+	_check(presets.get_names() == ["A2", "Preset2"] and asked.size() == 2, "Save current as asks for a name and keeps the settings under it")
+	_document.ask_text = Callable()
+	tab.call(&"_refresh")
+	_operation_count = _operations.size()
+	tab.get_preset_button("A2", XRESettingsTab.PRESET_DELETE).pressed.emit()
+	_check(presets.has_preset("A2") and tab.get_preset_note("A2") == "press again" and _operations.size() == _operation_count, "the first click on ✕ asks")
+	tab.get_preset_button("A2", XRESettingsTab.PRESET_DELETE).pressed.emit()
+	_check(not presets.has_preset("A2") and _operations.slice(_operation_count) == ["delete_preset PANEL []"], "the second takes the preset away, one operation")
+	_check(not _document.rename_preset("nothing", "x", XREDocument.Source.PANEL) and not _document.apply_preset("nothing", XREDocument.Source.PANEL), "an unknown preset is refused, nothing recorded")
+	for name: String in presets.get_names(): presets.remove(name)
+	tab.call(&"_refresh")
 
 
 func _settings_to_tree() -> void:
