@@ -32,7 +32,7 @@ var _saved_riser: Dictionary[StringName, StringName] = {}
 var _saved_path := ""
 const PARAMETER_SETTINGS: Array[StringName] = [XREFeatureSettings.VALUE_INPUT, XREFeatureSettings.TARGET_INPUT, XREFeatureSettings.ANIMATION_WAIT,
 		XREFeatureSettings.VARIABLE_INPUT, XREFeatureSettings.TOKEN_TRAY, XREFeatureSettings.SCENE_CREATE, XREFeatureSettings.CARD_PLUS, XREFeatureSettings.COLOR_INPUT, XREFeatureSettings.AXIS_SCALE,
-		XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS, XREFeatureSettings.LINK_PREVIEW, XREFeatureSettings.LINK_WIRES, XREFeatureSettings.LINK_CREATE, XREFeatureSettings.WIRE_BENDS,
+		XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS, XREFeatureSettings.HOVER_OUTLINE, XREFeatureSettings.LINK_PREVIEW, XREFeatureSettings.LINK_WIRES, XREFeatureSettings.LINK_CREATE, XREFeatureSettings.WIRE_BENDS,
 		XREFeatureSettings.OBJECT_SHORTCUT, XREFeatureSettings.AUTO_LINK, XREFeatureSettings.BLOCK_PALETTE, XREFeatureSettings.PALETTE_GROUPS, XREFeatureSettings.NEXT_SUGGESTIONS, XREFeatureSettings.BLOCK_COPY,
 		XREFeatureSettings.NODE_STYLE, XREFeatureSettings.NODE_SHRINK, XREFeatureSettings.NODE_HEADING, XREFeatureSettings.PORT_SHAPES, XREFeatureSettings.COMPOSITE_VALUES,
 		XREFeatureSettings.NODE_VOLUME, XREFeatureSettings.NODE_BACK, XREFeatureSettings.PIN_PLACE, XREFeatureSettings.CARD_MIRROR, XREFeatureSettings.SIGN_PORTS,
@@ -47,7 +47,7 @@ const BASELINE: Dictionary[StringName, StringName] = {
 	XREFeatureSettings.TOKEN_TRAY: XREFeatureSettings.OFF, XREFeatureSettings.SCENE_CREATE: XREFeatureSettings.OFF,
 	XREFeatureSettings.CARD_PLUS: XREFeatureSettings.SHOWN, XREFeatureSettings.COLOR_INPUT: XREFeatureSettings.PICKER,
 	XREFeatureSettings.AXIS_SCALE: XREFeatureSettings.AUTO, XREFeatureSettings.FOCUS: XREFeatureSettings.OFF,
-	XREFeatureSettings.DEFOCUS: XREFeatureSettings.OFF, XREFeatureSettings.LINK_PREVIEW: XREFeatureSettings.OFF,
+	XREFeatureSettings.DEFOCUS: XREFeatureSettings.OFF, XREFeatureSettings.HOVER_OUTLINE: XREFeatureSettings.OFF, XREFeatureSettings.LINK_PREVIEW: XREFeatureSettings.OFF,
 	XREFeatureSettings.LINK_WIRES: XREFeatureSettings.OFF, XREFeatureSettings.LINK_CREATE: XREFeatureSettings.WIRE_BUTTON,
 	XREFeatureSettings.WIRE_BENDS: XREFeatureSettings.OFF, XREFeatureSettings.OBJECT_SHORTCUT: XREFeatureSettings.OFF,
 	XREFeatureSettings.AUTO_LINK: XREFeatureSettings.OFF,
@@ -4970,6 +4970,20 @@ func _test_wire_bends() -> void:
 	await _frames()
 	_check(_service.blueprint.history.get_version() == version and canvas.bend_count(edge) == 1, "a click on a wire adds no bend")
 
+	# The grip makes a point where it is pressed, a click is enough; undo takes it away.
+	_aim_at_wire(_wire_middle(edge, 1))
+	await _frames()
+	_operations.clear()
+	_right.set_input(&"grip", 1.0)
+	await _frames()
+	_right.set_input(&"grip", 0.0)
+	await _frames()
+	_check(canvas.bend_count(edge) == 2 and _service.blueprint.history.get_version() == version + 1 and &"add_bend" in _operations, "a grip click on a wire makes a bend and keeps it, one edit: %s" % [_operations])
+	_service.blueprint.undo()
+	await _frames()
+	_check(canvas.bend_count(edge) == 1, "undo takes the grip's bend away")
+	version = _service.blueprint.history.get_version()
+
 	# Grip on the knot moves it; undo puts it back.
 	var knot_point := canvas.wire_bends(edge)[0]
 	_aim_at_wire(knot_point)
@@ -6105,6 +6119,30 @@ func _test_d072() -> void:
 	_check(is_equal_approx(_card(other).mesh.transparency, 1.0 - XREBlueprintFade.SEEN), "out of focus no more, it still covers the input")
 	XREBlueprintFade.set_faded(_card(other).node, false)
 	_check(_card(other).mesh.transparency == 0.0, "and then it is as it was")
+
+	# Hover outline (D-194): the card under the ray is outlined on its own, with Focus Off or Front, Defocus Off.
+	_check(XREFeatureSettings.get_values(XREFeatureSettings.HOVER_OUTLINE) == [XREFeatureSettings.OFF, XREFeatureSettings.ON] and not canvas.get_hover_outline(), "Hover outline is off first, off at the start")
+	_check(not _tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "off, the card under the ray has no outline")
+	features.set_value(XREFeatureSettings.HOVER_OUTLINE, XREFeatureSettings.ON)
+	await _frames()
+	_check(canvas.get_hover_outline() and canvas.id_hovered(waiter) and _tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "on, the card under the ray is outlined, with Focus and Defocus off")
+	_check(not _tint(_card(other).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME) and _card(other).mesh.material_override == _card(other).normal and _card(waiter).mesh.material_override == _card(waiter).normal,
+			"only the outline: no other card, no lit face")
+	features.set_value(XREFeatureSettings.FOCUS, XREFeatureSettings.FRONT)
+	await _frames()
+	_check(_tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "with Focus Front it is outlined as well")
+	features.set_value(XREFeatureSettings.FOCUS, XREFeatureSettings.OFF)
+	await _frames()
+	_aim_from(Vector3(-5, 0, 0), Vector3.BACK)
+	await get_tree().create_timer(XREBlueprints.FOCUS_HOLD * 2.0).timeout
+	await _frames(2)
+	_check(not _tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "the ray gone, the outline goes")
+	_aim_from(body, _card(waiter).node.global_basis.z.normalized())
+	await _frames()
+	_check(_tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "the ray back, it is outlined again")
+	features.set_value(XREFeatureSettings.HOVER_OUTLINE, XREFeatureSettings.OFF)
+	await _frames()
+	_check(not canvas.get_hover_outline() and not _tint(_card(waiter).frame.material_override).is_equal_approx(XREBlueprintFocus.FRAME), "switched off, the outline goes at once")
 
 	# Focus Front (D-073): the card under the ray comes toward the user with its ports and wires, not lit.
 	var port_place := canvas.port_position(waiter, seconds, true)

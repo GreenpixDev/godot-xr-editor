@@ -853,6 +853,10 @@ static func wire_shader() -> Shader:
 ## the frame of a card in focus.
 var _focus_mode := XREFeatureSettings.OFF
 var _defocus_mode := XREFeatureSettings.OFF
+## Whether a card or node a ray is on has an outline of its own, whatever the modes above are (D-194).
+var _hover_outline := false
+## The bit of a card's look.y that says a ray is on it with [member _hover_outline] on; bit 0 is see-through.
+const OUTLINED := 2
 var _focus_cards := Vector3i(-1, -1, -1)
 var _focus_box := ""
 var _focus_other_box := ""
@@ -4222,7 +4226,8 @@ func select_blocks(ids: Array[int]) -> void:
 ## with Focus on (D-072), darker out of focus with Defocus on Dim; one that
 ## keeps a variable from being deleted flashes [constant FLASH_FRAME] (D-079).
 func _paint_frame(card: Card) -> void:
-	var base := _flash_frame if card.flash else _selected_material if _selected.has(card.id) else _focus_frame if card.look.x == XREBlueprintFocus.LIT else card.frame_material
+	var outlined := card.look.x == XREBlueprintFocus.LIT or (card.look.y & OUTLINED) != 0
+	var base := _flash_frame if card.flash else _selected_material if _selected.has(card.id) else _focus_frame if outlined else card.frame_material
 	# A flash isn't darkened out of focus: it is there to be seen.
 	var paint := card.look.x if card.look.x == XREBlueprintFocus.TOP or (card.look.x == XREBlueprintFocus.DARK and not card.flash) else XREBlueprintFocus.PLAIN
 	# A node with volume keeps its depth test over everything (D-191).
@@ -4245,6 +4250,22 @@ func set_focus_modes(focus: StringName, defocus: StringName) -> bool:
 	_boxes.forget_looks()
 	_paint_focus()
 	return true
+
+
+## Switches the outline of the card or node a ray is on (D-194): it works on its own,
+## with Focus and Defocus as they are. False if nothing changed.
+func set_hover_outline(on: bool) -> bool:
+	_pick_version += 1
+	if on == _hover_outline: return false
+	_hover_outline = on
+	for card: Card in _cards: card.look = Vector4i(-1, 0, 0, 0)
+	_paint_focus()
+	return true
+
+
+## Whether [method set_hover_outline] is on.
+func get_hover_outline() -> bool:
+	return _hover_outline
 
 
 ## The focus settings, as [method set_focus_modes] takes them.
@@ -4327,6 +4348,11 @@ func focus_seen(state: int) -> float:
 ## (D-075): then the hands' rays are drawn over it.
 func is_front_focused() -> bool:
 	return _focus_mode == XREFeatureSettings.FRONT and _focus_any
+
+
+## Whether a ray is on block [param id] (not a card only held or waiting for a wire).
+func id_hovered(id: int) -> bool:
+	return id >= 0 and (id == _focus_cards.x or id == _focus_cards.y)
 
 
 func _in_focus(id: int) -> bool:
@@ -4423,7 +4449,9 @@ func _look_card(card: Card) -> void:
 
 	var paint := focus_paint(card.focus)
 	var seen := focus_seen(card.focus)
-	var look := Vector4i(paint, 1 if seen < 1.0 else 0, card.keep_ports, card.keep_sockets)
+	# The second figure: bit 0 see-through, bit 1 ([constant OUTLINED]) a ray is on the card with Hover outline on.
+	var hovered := _hover_outline and id_hovered(card.id)
+	var look := Vector4i(paint, (1 if seen < 1.0 else 0) | (OUTLINED if hovered else 0), card.keep_ports, card.keep_sockets)
 	if look == card.look:
 		# The buttons above may have shown or hidden.
 		_merge_if_changed(card)

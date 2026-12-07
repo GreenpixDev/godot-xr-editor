@@ -418,6 +418,8 @@ const DEFOCUS := &"defocus"
 const DIM := &"dim"
 ## See-through.
 const TRANSPARENT := &"transparent"
+## Whether the card or node a ray is on gets an outline, with Focus and Defocus as they are (D-194).
+const HOVER_OUTLINE := &"hover_outline"
 ## Links (D-074): a detail in a port that stands for a variable or a scene
 ## object, its wire to the variable's box or the object hidden. What a link
 ## shows: "link" only, or the variable's name, or the object's projection.
@@ -969,6 +971,14 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"labels": ["Dim", "Off", "Transparent"],
 		"hint": "While the ray is on a card or a variable, the rest of the graph stays as it is (Off), goes darker (Dim) or see-through (Transparent).",
 	},
+	HOVER_OUTLINE: {
+		"category": Category.EDITOR,
+		"group": &"view",
+		"title": "Hover outline",
+		"values": [OFF, ON],
+		"labels": ["Off", "On"],
+		"hint": "On: the card or node under the ray gets a yellow outline (the frame Focus On lights). It works on its own, whatever Focus and Defocus are: with Focus Off or Front too.",
+	},
 	LINK_PREVIEW: {
 		"category": Category.EDITOR,
 		"group": &"wires",
@@ -1016,7 +1026,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"title": "Wire bends",
 		"values": [ON, OFF],
 		"labels": ["On", "Off"],
-		"hint": "On: trigger or grip on a wire drags a bend out of it, on a knot moves the bend; Delete on a knot removes it.",
+		"hint": "On: the grip on a wire puts a bend where it is pressed (a click is enough; held, it drags the bend), the trigger drags one out of it; on a knot either moves the bend; Delete on a knot removes it.",
 	},
 	UNDO_SELECTION: {
 		"category": Category.EDITOR,

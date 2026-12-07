@@ -695,6 +695,7 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	canvas.set_parameter_modes(document.features.get_value(XREFeatureSettings.VALUE_INPUT), document.features.get_value(XREFeatureSettings.TARGET_INPUT),
 			document.features.get_value(XREFeatureSettings.ANIMATION_WAIT), document.features.get_value(XREFeatureSettings.VARIABLE_INPUT))
 	canvas.set_focus_modes(document.features.get_value(XREFeatureSettings.FOCUS), document.features.get_value(XREFeatureSettings.DEFOCUS))
+	canvas.set_hover_outline(document.features.get_value(XREFeatureSettings.HOVER_OUTLINE) == XREFeatureSettings.ON)
 	canvas.set_link_modes(document.features.get_value(XREFeatureSettings.LINK_PREVIEW), document.features.get_value(XREFeatureSettings.LINK_WIRES))
 	_workspace.add_child(canvas)
 	_petals = XREBlueprintPetals.new()
@@ -3988,6 +3989,9 @@ func _feature_changed(key: StringName) -> void:
 	if key in [XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS]:
 		canvas.set_focus_modes(_document.features.get_value(XREFeatureSettings.FOCUS), _document.features.get_value(XREFeatureSettings.DEFOCUS))
 		return
+	if key == XREFeatureSettings.HOVER_OUTLINE:
+		canvas.set_hover_outline(_document.features.get_value(XREFeatureSettings.HOVER_OUTLINE) == XREFeatureSettings.ON)
+		return
 	if key in [XREFeatureSettings.LINK_PREVIEW, XREFeatureSettings.LINK_WIRES]:
 		# The wires show or hide at once; another preview draws the links again (D-074).
 		if not canvas.set_link_modes(_document.features.get_value(XREFeatureSettings.LINK_PREVIEW), _document.features.get_value(XREFeatureSettings.LINK_WIRES)): return
@@ -5229,7 +5233,10 @@ func _end_bend(pointer: Pointer, commit: bool) -> void:
 	pointer.bend_index = -1
 	pointer.hand.show_ray(XREHand.RAY_LENGTH, false)
 	pointer.hand.unclaim(self)
-	if commit and pointer.bend_moved and canvas.commit_bends(blueprint, edge, "Bend Wire"): return
+	# The grip makes a point where it is pressed, and keeps it let go in place; the trigger's click is no drag
+	# (it opens the wire's menu with Wire menu, and a bend not moved is not kept).
+	var placed := pointer.bend_new and not pointer.bend_trigger
+	if commit and (pointer.bend_moved or placed) and canvas.commit_bends(blueprint, edge, "Bend Wire" if pointer.bend_moved else "Add Bend"): return
 	canvas.reset_bends(blueprint.graph, edge)
 
 

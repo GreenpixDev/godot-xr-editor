@@ -959,6 +959,19 @@ func _shot_feedback(head: Vector3) -> void:
 		await _frames(12)
 		await _shot_node(chosen, "58_hover_focus_on", near, 0.34)
 		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		# Hover outline (D-194) alone: Focus Off, the node under the ray outlined and nothing else lit.
+		features.set_value(XREFeatureSettings.FOCUS, XREFeatureSettings.OFF, false)
+		features.set_value(XREFeatureSettings.HOVER_OUTLINE, XREFeatureSettings.ON, false)
+		# A selected node keeps its own frame over the outline, so none is selected for this shot.
+		var was_selected: Array = (canvas.get("_selected") as Array).duplicate()
+		_service.select_block(-1)
+		await _frames(12)
+		_aim(hovered.global_position, hovered.global_basis.z.normalized())
+		await _frames(12)
+		await _shot_node(chosen, "58b_hover_outline", near, 0.34)
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		if not was_selected.is_empty(): _service.select_block(int(was_selected[0]))
+		features.set_value(XREFeatureSettings.HOVER_OUTLINE, XREFeatureSettings.OFF, false)
 		features.set_value(XREFeatureSettings.FOCUS, focus, false)
 		await _frames(12)
 		# Front from below, level and from behind (D-191): nothing of the node shows through itself.
