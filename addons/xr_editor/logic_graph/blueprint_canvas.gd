@@ -81,6 +81,8 @@ const PORT_DEPTH := 0.001
 const GRID_LIFT := 0.005
 const PORT_SIZE := Vector3(PORT_RADIUS * 2.0, PORT_RADIUS * 2.0, PORT_DEPTH * 2.0)
 const PORT_HIT_MARGIN := 0.006
+## How far past its plate's edge a ray still counts on a Riser tag.
+const TAG_HIT_MARGIN := 0.002
 ## How far a sphere port's center stands out of the card's face, in its radii.
 const SPHERE_LIFT := 0.35
 ## How much a port, the plus or the trash grows under a ray, and a port that a wire may end on.
@@ -3218,12 +3220,9 @@ func _add_wire(wire: Wire, color: Color, entry: Dictionary, category: int = -1) 
 	# An execution wire is white: thicker alone, it hardly shows under the ray, so it takes the focus's gold (D-132).
 	wire.lit = wire_material(XREBlueprintFocus.FRAME if color.s < 0.1 else color, LIT_WIRE_GROW)
 	wire.pieces.append(wire.mesh)
-	# Riser: an execution wire is the white pipe (docs/graph_3d_riser.md, item 5); the bends kept are the
-	# cards' (D-081), in their space, not drawn here.
-	if riser():
-		wire.mesh.radius = XREBlueprintRiser.PIPE_RADIUS if category == XREBlueprintGraph.EXEC else RISER_WIRE_RADIUS
-		_fit_pieces(wire)
-		return
+	# Riser: an execution wire is the white pipe (docs/graph_3d_riser.md, item 5); its bends are its own, in
+	# the canvas's meters (D-192).
+	if riser(): wire.mesh.radius = XREBlueprintRiser.PIPE_RADIUS if category == XREBlueprintGraph.EXEC else RISER_WIRE_RADIUS
 	wire.bends = _bends_of(entry, wire.stored)
 	_fit_pieces(wire)
 
@@ -3319,6 +3318,11 @@ func _match_look(wire: Wire, part: GeometryInstance3D) -> void:
 ## in the canvas's space (D-081): stored as a block's place is, graph X and Y with VR depth.
 func _bends_of(entry: Dictionary, key: String = "vr_bends") -> Array[Vector3]:
 	var bends: Array[Vector3] = []
+	if riser():
+		# Riser's are the canvas's own meters, in the place the wire keeps in that space (D-192).
+		var kept: Variant = XREBlueprintGraph.space_place(entry, XREBlueprintGraph.RISER_SPACE).get(XREBlueprintGraph.riser_bends_key(key))
+		if kept is PackedVector3Array: bends.assign(kept as PackedVector3Array)
+		return bends
 	var stored: Variant = entry.get(key)
 	if stored is PackedVector3Array:
 		for point: Vector3 in stored as PackedVector3Array:
@@ -3332,7 +3336,7 @@ func _bends_of(entry: Dictionary, key: String = "vr_bends") -> Array[Vector3]:
 ## adds or takes off a bend, never every frame.
 func _fit_pieces(wire: Wire) -> void:
 	# A Riser pipe's elbows are its route's, whatever Wire bends says.
-	var count := wire.bends.size() if _bends_shown or riser() else 0
+	var count := wire.bends.size() if _bends_shown or _routed(wire) else 0
 	while wire.knots.size() > count:
 		var knot := wire.knots.pop_back() as MeshInstance3D
 		remove_child(knot)
@@ -3602,7 +3606,7 @@ static func _keeps_size(card: Card) -> bool:
 
 ## Gives [param wire] the bends [param graph] keeps for it, on its edge or its link's block.
 func _reload_bends(graph: XREBlueprintGraph, wire: Wire) -> void:
-	if riser(): return
+	if _routed(wire): return
 	var entry: Dictionary = graph.find_node(wire.owner) if wire.owner >= 0 else (graph.edges[wire.edge] if wire.edge < graph.edges.size() else {})
 	wire.bends = _bends_of(entry, wire.stored)
 	_fit_pieces(wire)
@@ -4515,14 +4519,26 @@ func _scale_ports() -> void:
 			card.ports[index].scale = scale
 			grown = true
 		if card.riser != null and card.riser.connectors:
-			for pin: XREBlueprintRiser.Pin in card.riser.pins:
-				if pin.index < 0: continue
-				var key := Vector2i(card.id, pin.index if pin.input else card.inputs.size() + pin.index)
-				grown = XRERiserConnectors.light_tag(pin, key == _port_right or key == _port_left) or grown
+			grown = _light_tags(card) or grown
 		if grown: _merge_card(card)
 	# An input's × shows while the ray is on its port (D-137).
 	_show_pins()
 	update_wires()
+
+
+## Outlines in white the tags of [param card]'s connectors under a hand's ray: on the port or on the tag
+## itself, which is a connector's name or its token. True if anything changed.
+func _light_tags(card: Card) -> bool:
+	var changed := false
+	for pin: XREBlueprintRiser.Pin in card.riser.pins:
+		if pin.index < 0: continue
+		var key := Vector2i(card.id, pin.index if pin.input else card.inputs.size() + pin.index)
+		var lit := key == _port_right or key == _port_left
+		if not lit and pin.board != null and pin.socket != null and pin.socket.visual == pin.board:
+			var socket := Vector2i(card.id, card.sockets.find(pin.socket))
+			lit = socket == _socket_right or socket == _socket_left
+		changed = XRERiserConnectors.light_tag(pin, lit) or changed
+	return changed
 
 
 ## Whether a wire being drawn may end on port [param index] of [param card] (in [member Card.ports]).
@@ -5377,6 +5393,8 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 			else:
 				# While a wire is drawn tokens and names give way to the ports under them.
 				if _compatible_type >= 0: continue
+				# A Riser tag's plate is tried after all the nodes, below.
+				if _faces_user and socket.visual.has_meta(XRERiserTags.BOARD): continue
 				var size := socket.size * (socket.visual.scale.x / socket.base_scale.x) + Vector3.ONE * 0.004
 				# A token on the face wins over the face it lies on.
 				hit = _box_distance(card_origin, card_direction, AABB(socket.center - size * 0.5, size), nearest + 0.02)
@@ -5437,6 +5455,7 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 				_hit_copy = false
 				_hit_pin_plus = false
 				_hit_pin_mark = -1
+	if _faces_user and riser(): nearest = _intersect_tags(inverse, local_origin, local_direction, maximum, nearest)
 	# A wire in front of a card's face takes the ray from it; ports, sockets and
 	# the cards' buttons keep it. Not while a wire is drawn: it ends on ports.
 	var drawing := _preview.visible or _compatible_type >= 0
@@ -5495,6 +5514,62 @@ func _intersect_ray(origin: Vector3, direction: Vector3, maximum: float) -> floa
 	return nearest if _hit_id >= 0 or _hit_wire >= 0 else -1.0
 
 
+## The nearest plate of a Riser tag the ray (in the canvas's space) is on, no farther than [param nearest] and
+## [constant XRERiserTags.OVER] more: the plate is drawn over what lies just before it, so it is picked over
+## it, and the ray ends on it, in the air before it never (D-192, the author, 2026-12-07). Returns the ray's
+## distance, [param nearest] if none; notes the connector the tag names, or the value it holds.
+func _intersect_tags(inverse: Transform3D, local_origin: Vector3, local_direction: Vector3, maximum: float, nearest: float) -> float:
+	var tag_nearest := INF
+	# A button just before a plate keeps the ray; a node's body, the air it leaves and its ports do not: the plate
+	# is drawn over them, a port's sphere reaches it.
+	var specific := _hit_plus or _hit_delete or _hit_swap or _hit_copy or _hit_open or _hit_pure \
+			or _hit_pin_plus or _hit_pin_mark >= 0 or _hit_hidden_chip or _hit_rack or _hit_rack_plus
+	var reach := nearest if specific else minf(nearest + XRERiserTags.OVER, maximum)
+	for card: Card in _cards:
+		if card.faded or card.level > 0 or card.riser == null or not card.riser.connectors: continue
+		var card_inverse := card.node.transform.affine_inverse()
+		var card_origin := card_inverse * local_origin
+		var card_direction := card_inverse.basis * local_direction
+		if not card.reach_known: _measure_reach(card)
+		if card.reach.intersects_ray(card_origin, card_direction) == null: continue
+		var to_card := card_inverse * inverse
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.board == null or pin.index < 0 or not pin.flag.visible: continue
+			var holds := pin.socket != null and pin.socket.visual == pin.board
+			# While a wire is drawn a tag's value gives way to the ports under it.
+			if holds and _compatible_type >= 0: continue
+			var hit := _tag_distance(pin.board, to_card, card_origin, card_direction, reach)
+			if hit < 0 or hit >= tag_nearest: continue
+			tag_nearest = hit
+			nearest = hit
+			_hit_id = card.id
+			_hit_rack = false
+			_hit_rack_plus = false
+			_hit_pin_row = -1
+			_pin_row_card = -1
+			_hit_plus = false
+			_hit_delete = false
+			_hit_swap = false
+			_hit_copy = false
+			_hit_open = false
+			_hit_pure = false
+			_hit_pin_plus = false
+			_hit_pin_mark = -1
+			_hit_hidden_chip = false
+			_hit_height = 0.0
+			if holds:
+				_hit_socket = card.sockets.find(pin.socket)
+				_hit_port = pin.socket.port if pin.socket.kind == FINISHED else -1
+				_hit_input = false
+				_hit_finished = pin.socket.kind == FINISHED
+			else:
+				_hit_socket = -1
+				_hit_port = pin.index
+				_hit_input = pin.input
+				_hit_finished = false
+	return nearest
+
+
 ## Notes [member Card.reach]: the box of all that [method intersect_ray] tries of
 ## [param card], at the largest scale a hover or a compatible wire gives it, shown
 ## or not, for the rays to miss it cheaply (D-158). Every layout that moves those
@@ -5520,6 +5595,10 @@ func _measure_reach(card: Card) -> void:
 		reach = reach.merge(_cube(socket.center, port * absf(socket.base_scale.x)))
 		var half := socket.size.abs() * HOVER_SCALE * 0.5 + Vector3.ONE * 0.002
 		reach = reach.merge(AABB(socket.center - half, half * 2.0))
+	# A Riser tag's plate stands off its node, as far as it is wide, turned any way.
+	if card.riser != null:
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.board != null: reach = reach.merge(_cube(_tag_center(pin.board), (pin.board.get_meta(&"size") as Vector2).x * 0.5 * HOVER_SCALE + TAG_HIT_MARGIN))
 	card.reach = reach.grow(0.01)
 	card.reach_known = true
 
@@ -5629,6 +5708,21 @@ static func _box_distance(origin: Vector3, direction: Vector3, bounds: AABB, max
 		far = minf(far, maxf(first, second))
 		if near > far: return -1.0
 	return near
+
+
+## Where the ray meets the plate of Riser tag [param board] ([method XRERiserTags.hit]), the ray in the space
+## [param to_card] takes the canvas's global space to; a little past the plate's edge counts.
+func _tag_distance(board: Node3D, to_card: Transform3D, origin: Vector3, direction: Vector3, maximum: float) -> float:
+	var size: Vector2 = board.get_meta(&"size")
+	var up := (to_card.basis * Vector3.UP).normalized()
+	return XRERiserTags.hit(origin, direction, _tag_center(board), to_card * _head_position, up, size * (0.5 * board.scale.x) + Vector2.ONE * TAG_HIT_MARGIN, maximum)
+
+
+## The middle of Riser tag [param board] in its node's space: its holder under its pin, which is under the node.
+static func _tag_center(board: Node3D) -> Vector3:
+	var holder := board.get_parent() as Node3D
+	var pin := holder.get_parent() as Node3D
+	return pin.transform * (holder.transform * board.position)
 
 
 func _port_distance(origin: Vector3, direction: Vector3, center: Vector3, scale: Vector3, maximum: float) -> float:
@@ -5810,6 +5904,9 @@ func hover_socket(id: int, socket: int, right: bool) -> void:
 			# staying dark on a card out of focus (D-114).
 			elif item.visual.name == "Member" and item.visual is Label3D: XREBlueprintFocus.recolor(item.visual as Label3D, MEMBER_HOVER if hovered else MEMBER_COLOR)
 			else: item.visual.scale = item.base_scale * (SOCKET_HOVER if hovered else 1.0)
+	# A tag with a token under a ray is outlined as one on a port is.
+	for card: Card in _cards:
+		if (card.id == before.x or card.id == key.x) and card.riser != null and card.riser.connectors: _light_tags(card)
 	_merge_ids(before.x, key.x)
 	# The wire of a Variable socket under a ray thickens, as a port's does (D-061).
 	_paint_links()
@@ -6915,8 +7012,7 @@ func _update_wire(wire: Wire) -> void:
 	var end := _port_position(wire.to, wire.to_port, true)
 	var end_direction := _port_direction(wire.to, true, wire.to_port)
 	# Riser Pipe route Ends, elbows: the pipe runs in straight pieces, its elbows the wire's bends.
-	if wire.from != null and wire.from.riser != null and _riser_options.route == XREFeatureSettings.ENDS_ELBOWS \
-			and wire.from.output_types[wire.from_port] == XREBlueprintGraph.EXEC:
+	if _routed(wire):
 		var elbows := _elbows(_port_position(wire.from, wire.from_port, false), end)
 		if elbows.size() != wire.bends.size():
 			wire.bends = elbows
@@ -6941,6 +7037,13 @@ func _update_wire(wire: Wire) -> void:
 		start_direction = _port_direction(wire.from, false, wire.from_port)
 		front = (_front(wire.from) + _front(wire.to)).normalized()
 	_lay(wire, start, start_direction, end, end_direction, front)
+
+
+## Whether [param wire] is a Riser execution pipe that runs in straight pieces (Pipe route Ends, elbows): its
+## bends are its route's elbows, laid by [method _update_wire], not bends of the author's to keep.
+func _routed(wire: Wire) -> bool:
+	return wire.owner < 0 and wire.from != null and wire.from.riser != null and _riser_options.route == XREFeatureSettings.ENDS_ELBOWS \
+			and wire.from_port >= 0 and wire.from.output_types[wire.from_port] == XREBlueprintGraph.EXEC
 
 
 ## The elbows of a Riser pipe from [param from] (an output on a bottom end) to [param to] (an input on a top
@@ -7036,13 +7139,21 @@ func wire_knot(edge: int, bend: int) -> MeshInstance3D:
 func insert_bend(edge: int, index: int, point: Vector3) -> int:
 	_pick_version += 1
 	var wire := _find_wire(edge)
-	# Riser: the bends kept are the cards', in their space; none are made here (docs/graph_3d_riser.md).
-	if wire == null or not _bends_shown or riser() or wire.bends.size() >= XREBlueprintGraph.MAX_BENDS: return -1
+	# Riser: not on a pipe whose elbows are its route's.
+	if wire == null or not _bends_shown or _routed(wire) or wire.bends.size() >= XREBlueprintGraph.MAX_BENDS: return -1
 	index = clampi(index, 0, wire.bends.size())
 	wire.bends.insert(index, point)
 	_fit_pieces(wire)
 	_update_wire(wire)
 	return index
+
+
+## Why [method insert_bend] gave no bend to the wire of graph edge [param edge], for the player.
+func bend_refusal(edge: int) -> String:
+	var wire := _find_wire(edge)
+	if wire != null and _routed(wire): return "An elbow pipe's bends are its route's: with Pipe route Ends, curved it bends."
+	if not _bends_shown: return "Wires bend with Wire bends on."
+	return "A wire takes at most %d bends." % XREBlueprintGraph.MAX_BENDS
 
 
 ## Moves bend [param index] of the wire of graph edge [param edge] to [param point]:
@@ -7082,8 +7193,8 @@ func reset_bends(graph: XREBlueprintGraph, edge: int) -> void:
 func commit_bends(document: XREBlueprintDocument, edge: int, title: String) -> bool:
 	_pick_version += 1
 	var wire := _find_wire(edge)
-	# Riser keeps no bends: the cards' are in their own space, an elbow pipe's are its route's.
-	if wire == null or riser(): return false
+	# An elbow pipe's bends are its route's, not kept.
+	if wire == null or _routed(wire): return false
 	var state := document.graph.snapshot()
 	var entry: Dictionary = {}
 	if wire.owner < 0:
@@ -7093,7 +7204,12 @@ func commit_bends(document: XREBlueprintDocument, edge: int, title: String) -> b
 		for block: Dictionary in state["nodes"]:
 			if block["id"] == wire.owner: entry = block
 	if entry.is_empty(): return false
-	if wire.bends.is_empty():
+	if riser():
+		# Riser's keep the canvas's meters as they are, in the wire's place in that space (D-192).
+		var key := XREBlueprintGraph.riser_bends_key(wire.stored)
+		if wire.bends.is_empty(): XREBlueprintGraph.erase_space_value(entry, XREBlueprintGraph.RISER_SPACE, key)
+		else: XREBlueprintGraph.set_space_value(entry, XREBlueprintGraph.RISER_SPACE, key, PackedVector3Array(wire.bends))
+	elif wire.bends.is_empty():
 		entry.erase(wire.stored)
 	else:
 		var stored := PackedVector3Array()

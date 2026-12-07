@@ -2485,6 +2485,7 @@ func _set_writes_variable(id: int, variable: String) -> void:
 		entry["kind"] = "set_variable"
 		entry["params"] = {"variable": variable, "value": found.get("value", XREBlueprintSchema.default_value(XREBlueprintGraph.variable_type(found)))}
 		for key: String in ["vr_anchor", "vr_links", XREBlueprintGraph.SCENE_BENDS]: entry.erase(key)
+		XREBlueprintGraph.erase_space_value(entry, XREBlueprintGraph.RISER_SPACE, XREBlueprintGraph.riser_bends_key(XREBlueprintGraph.SCENE_BENDS))
 	_keep_set_wires(state, id, type)
 	if blueprint.perform(blueprint.commit.bind("Set Variable", state), &"vr_graph"):
 		cancel_connection()
@@ -2507,6 +2508,7 @@ func _set_writes_property(id: int, node: Node) -> void:
 		entry["kind"] = "set_property"
 		entry["params"] = {"target": str(host.get_path_to(node)), "property": defaults["property"], "value": defaults["value"]}
 		for key: String in ["vr_links", XREBlueprintGraph.VARIABLE_BENDS]: entry.erase(key)
+		XREBlueprintGraph.erase_space_value(entry, XREBlueprintGraph.RISER_SPACE, XREBlueprintGraph.riser_bends_key(XREBlueprintGraph.VARIABLE_BENDS))
 	_keep_set_wires(state, id, XREBlueprintGraph.VALUE)
 	if not blueprint.perform(blueprint.commit.bind("Set Property", state), &"vr_graph"):
 		_message(blueprint.last_error)
@@ -5170,7 +5172,7 @@ func _start_bend(pointer: Pointer, edge: int, bend: int, hit: float, by_trigger:
 	var on_ray := hand.global_position - hand.global_basis.z.normalized() * hit
 	var index := bend if bend >= 0 else canvas.insert_bend(edge, canvas.get_hit_piece(), canvas.get_hit_wire_point())
 	if index < 0:
-		_message("A wire takes at most %d bends." % XREBlueprintGraph.MAX_BENDS)
+		_message(canvas.bend_refusal(edge))
 		return
 	pointer.bend_edge = edge
 	pointer.bend_index = index
@@ -5257,7 +5259,7 @@ func _add_bend(edge: int, piece: int, point: Vector3) -> void:
 	for pointer: Pointer in _pointers:
 		if pointer.bend_edge == edge: return
 	if canvas.insert_bend(edge, piece, point) < 0:
-		_message("A wire takes at most %d bends." % XREBlueprintGraph.MAX_BENDS)
+		_message(canvas.bend_refusal(edge))
 		return
 	if not canvas.commit_bends(blueprint, edge, "Add Bend"): canvas.reset_bends(blueprint.graph, edge)
 

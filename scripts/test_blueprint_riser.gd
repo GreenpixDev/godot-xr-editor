@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_move(doc)
 	_test_variants(doc)
 	_test_gestures(doc)
+	_test_bends(doc)
 	_test_buttons(doc)
 	_test_turn_grid(doc)
 	_test_levels(doc)
@@ -192,6 +193,7 @@ func _test_connectors() -> void:
 	_check(tagged >= 2, "Branch's outlets keep their tee and wear tags: %d" % tagged)
 	_test_plugs(doc)
 	_test_tag_light()
+	_test_tag_hit()
 	_test_tags_on_side()
 	var die := _card(id)
 	var a := _pin(die, true, 0)
@@ -243,6 +245,7 @@ func _test_connectors() -> void:
 	_canvas.intersect_ray(_canvas.to_global(middle + die.node.basis.z * 0.3), -die.node.basis.z, 0.6)
 	_check(_canvas.get_hit_id() == id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.TOKEN, "a ray on the tag takes its value")
 	_test_tag_merge(die, a)
+	_test_tag_hit()
 	# An end with more connectors than it holds grows.
 	var many: Array = []
 	for index: int in 6: many.append(["f%d" % index, XREBlueprintGraph.NUMBER, ""])
@@ -418,6 +421,49 @@ func _test_tag_light() -> void:
 			_check(outline != null and not outline.visible, "and off it, no outline")
 			return
 	_check(false, "a connector with a tag")
+
+
+## A ray on a tag ends on its plate, as the shader turns it to the eye, not in the air before it (the
+## author, 2026-12-07); it is on the connector the tag names, or the value it holds, and outlines the tag.
+func _test_tag_hit() -> void:
+	var named := 0
+	var valued := 0
+	for card: XREBlueprintCanvas.Card in _cards():
+		for pin: XREBlueprintRiser.Pin in card.riser.pins:
+			if pin.board == null or pin.index < 0 or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: continue
+			var holds := pin.socket != null and pin.socket.visual == pin.board
+			if (holds and valued >= 2) or (not holds and named >= 2): continue
+			var at := pin.board.global_position
+			var out := 1.0 if pin.input else -1.0
+			# From over a top end's tag, or under a bottom end's, and in front: nothing of the node between.
+			var head := at + Vector3(0.0, out * 0.12, 0.25)
+			_canvas.face_user(head)
+			var aim := (at - head).normalized()
+			var distance := _canvas.intersect_ray(head, aim, 2.0)
+			var label := "%s %s of #%d" % ["value" if holds else "name", pin.key, card.id]
+			_check(absf(distance - head.distance_to(at)) < 0.003, "a ray on a tag's %s ends on its plate: %.4f for %.4f" % [label, distance, head.distance_to(at)])
+			if holds:
+				valued += 1
+				_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_socket() >= 0 and _canvas.get_hit_socket_kind() in [XREBlueprintCanvas.TOKEN, XREBlueprintCanvas.MEMBER], "on a tag with a value it is on the value: %s" % label)
+				_canvas.hover_socket(card.id, _canvas.get_hit_socket(), true)
+				var outline := pin.board.get_node_or_null(^"Lit") as Node3D
+				_check(outline != null and outline.visible, "and the tag is outlined: %s" % label)
+				_canvas.hover_socket(-1, -1, true)
+				_check(outline != null and not outline.visible, "and not once the ray is off it: %s" % label)
+			else:
+				named += 1
+				_check(_canvas.get_hit_id() == card.id and _canvas.get_hit_port() == pin.index and _canvas.get_hit_input() == pin.input and _canvas.get_hit_socket() < 0, "on a name's tag it is on the connector: %s" % label)
+				_canvas.hover_actions(card.id, false, false, true, _canvas.get_hit_port(), _canvas.get_hit_input())
+				var outline := pin.board.get_node_or_null(^"Lit") as Node3D
+				_check(outline != null and outline.visible, "and the tag is outlined: %s" % label)
+				_canvas.hover_actions(-1, false, false, true)
+			# Past the plate's edge it is not on this tag.
+			var side := Vector3.UP.cross((head - at).normalized()).normalized()
+			var wide := (pin.board.get_meta(&"size") as Vector2).x * 0.5 + 0.02
+			_canvas.intersect_ray(head, (at + side * wide - head).normalized(), 2.0)
+			_check(not (_canvas.get_hit_id() == card.id and _canvas.get_hit_port() == pin.index and _canvas.get_hit_input() == pin.input and _canvas.get_hit_socket() < 0 and not holds),
+					"2 cm off its plate a ray is not on the tag: %s" % label)
+	_check(named >= 1, "a name's tag was tried: %d" % named)
 
 
 func _pin(card: XREBlueprintCanvas.Card, input: bool, index: int) -> XREBlueprintRiser.Pin:
@@ -963,6 +1009,66 @@ func _test_gestures(doc: XREBlueprintDocument) -> void:
 		_check(absf(angle_difference(free.angle, before + 2.0)) < 0.05, "a free pin turns to the hand drawing a wire")
 		_canvas.hide_connection()
 		_check(absf(angle_difference(free.angle, before)) < 0.05, "and back to its place when the wire ends")
+
+
+## A wire in Riser takes bends (D-192, the author, 2026-12-07), kept in the canvas's meters in its place in
+## that space; an elbow pipe's bends are its route's and none are made there.
+func _test_bends(doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	_canvas.rebuild(doc.graph)
+	_canvas.set_bends_shown(true)
+	# A value wire, else any; its pipe route is no matter to it.
+	var edge := -1
+	for index: int in doc.graph.edges.size():
+		var from := _card(int(doc.graph.edges[index]["from"]))
+		if from != null and from.output_types[int(doc.graph.edges[index]["from_port"])] != XREBlueprintGraph.EXEC: edge = index
+	_check(edge >= 0, "a wire that is no pipe")
+	if edge < 0: return
+	var piece := _canvas.wire_pieces(edge)[0]
+	var middle := piece.get_point(piece.get_point_count() / 2)
+	var pushed := middle + Vector3(0.05, 0.03, 0.04)
+	_check(_canvas.insert_bend(edge, 0, middle) == 0 and _canvas.bend_count(edge) == 1 and _canvas.wire_pieces(edge).size() == 2, "Riser: a wire takes a bend")
+	_canvas.preview_bend(edge, 0, pushed)
+	_check(_canvas.wire_bends(edge)[0].is_equal_approx(pushed), "and it moves")
+	_check(_canvas.commit_bends(doc, edge, "Bend Wire"), "and the bend commits as one edit")
+	var kept: Variant = XREBlueprintGraph.space_place(doc.graph.edges[edge], XREBlueprintGraph.RISER_SPACE).get("bends")
+	_check(kept is PackedVector3Array and (kept as PackedVector3Array).size() == 1 and (kept as PackedVector3Array)[0].is_equal_approx(pushed), "the edge keeps it in the canvas's meters: %s" % kept)
+	_check(not doc.graph.edges[edge].has("vr_bends") and doc.graph.validate().is_empty(), "in its place in the Riser space, not as the cards' bend; the graph is valid: %s" % [doc.graph.validate()])
+	_canvas.rebuild(doc.graph)
+	_check(_canvas.bend_count(edge) == 1 and _canvas.wire_bends(edge)[0].is_equal_approx(pushed), "rebuilt, the wire is bent as it was")
+	_canvas.preview_bend(edge, 0, pushed + Vector3(0.1, 0, 0))
+	_canvas.reset_bends(doc.graph, edge)
+	_check(_canvas.wire_bends(edge)[0].is_equal_approx(pushed), "a drag given up puts the kept bend back")
+	_canvas.remove_bend(edge)
+	_check(_canvas.commit_bends(doc, edge, "Straighten Wire") and not doc.graph.edges[edge].has(XREBlueprintGraph.VR_SPACES), "straightened, the edge keeps none, and no empty place")
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	_check(_canvas.bend_count(edge) == 1, "undone, the bend is back")
+	doc.undo()
+	_canvas.rebuild(doc.graph)
+	_check(_canvas.bend_count(edge) == 0, "and undone again, it is gone")
+	# Cards and Riser keep their own: a bend of the cards' is not Riser's.
+	_canvas.set_space(s.CARDS)
+	_canvas.rebuild(doc.graph)
+	_canvas.set_bends_shown(true)
+	_check(_canvas.bend_count(edge) == 0, "the cards' wire has none of Riser's")
+	_canvas.set_space(s.RISER)
+	_canvas.rebuild(doc.graph)
+	# An elbow pipe's bends are its route's.
+	var pipe := -1
+	for index: int in doc.graph.edges.size():
+		var from := _card(int(doc.graph.edges[index]["from"]))
+		if from != null and from.output_types[int(doc.graph.edges[index]["from_port"])] == XREBlueprintGraph.EXEC: pipe = index
+	_modes(s.DRAW_IO, s.ENDS_ELBOWS, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+	_canvas.set_bends_shown(true)
+	_check(pipe >= 0 and _canvas.insert_bend(pipe, 0, Vector3.ZERO) == -1 and not _canvas.commit_bends(doc, pipe, "Bend Wire"), "an elbow pipe takes none")
+	_check(_canvas.bend_refusal(pipe).begins_with("An elbow pipe"), "and says why: %s" % _canvas.bend_refusal(pipe))
+	_modes(s.DRAW_IO, s.ENDS_CURVED, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
+	_canvas.set_bends_shown(true)
+	_check(_canvas.insert_bend(pipe, 0, _canvas.wire_pieces(pipe)[0].get_point(1)) == 0, "a curved pipe takes one")
+	_canvas.reset_bends(doc.graph, pipe)
+	_canvas.set_bends_shown(false)
+	_modes(s.DRAW_IO, s.TO_NEIGHBOUR, s.COLUMNS, s.ICON_AND_NAME, s.DIE_AND_SENSOR, doc)
 
 
 ## The plus and the trash stand upright over a node however it is turned, and Delete icons hides the trash.

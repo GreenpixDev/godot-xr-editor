@@ -887,6 +887,36 @@ func _shot_feedback(head: Vector3) -> void:
 			await _shot_node(chosen, "56_tag_lit", near, 0.26)
 			break
 		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		# The ray on a tag's plate, not on its port: it ends on the plate and the tag is outlined (the author, 2026-12-07).
+		for pin: XREBlueprintRiser.Pin in _riser_card(chosen).riser.pins:
+			if pin.board == null or pin.index < 0: continue
+			var plate := pin.board.global_position
+			_aim(plate, near)
+			await _frames(12)
+			var lit := pin.board.get_node_or_null(^"Lit") as Node3D
+			var reached := canvas.intersect_ray(plate + near * 0.4, -near, 2.0)
+			print("shot_blueprint_vr: tag plate under the ray: lit %s, port %d, socket %d, the ray ends %.1f mm off the plate" % [lit != null and lit.visible, canvas.get_hit_port(), canvas.get_hit_socket(), absf(reached - 0.4) * 1000.0])
+			await _shot_node(chosen, "56b_tag_plate", near, 0.26)
+			break
+		_aim(Vector3(-50, 0, 0), Vector3.BACK)
+		# A bend made on a Riser wire: its knot under the ray, the wire through it (the author, 2026-12-07).
+		for edge: int in _service.blueprint.graph.edges.size():
+			var from := _riser_card(int(_service.blueprint.graph.edges[edge]["from"]))
+			if from == null or from.output_types[int(_service.blueprint.graph.edges[edge]["from_port"])] == XREBlueprintGraph.EXEC: continue
+			var piece := canvas.wire_pieces(edge)[0]
+			var knot_at := piece.get_point(piece.get_point_count() / 2) + Vector3(0.0, 0.05, 0.06)
+			if canvas.insert_bend(edge, 0, knot_at) < 0: continue
+			var knot := canvas.to_global(canvas.wire_bends(edge)[0])
+			var toward := (near * 1.0).normalized()
+			_aim(knot, toward)
+			await _frames(12)
+			print("shot_blueprint_vr: Riser bend under the ray: wire %d, knot %d" % [canvas.get_hit_wire(), canvas.get_hit_bend()])
+			_look(knot + toward * 0.5 + Vector3.UP * 0.03, knot)
+			await _frames(6)
+			await _shot("56c_riser_bend")
+			_aim(Vector3(-50, 0, 0), Vector3.BACK)
+			canvas.reset_bends(_service.blueprint.graph, edge)
+			break
 		for value: StringName in XREFeatureSettings.get_values(XREFeatureSettings.DELETE_ICONS):
 			features.set_value(XREFeatureSettings.DELETE_ICONS, value, false)
 			await _frames(12)

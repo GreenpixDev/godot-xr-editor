@@ -16,7 +16,7 @@ const BOARD := &"board"
 ## against the depth as if [constant OVER] nearer the eye: wires and arrows just before it, and the node it
 ## is by, pass behind it (the author, 2026-12-05).
 const _TURN := """
-const float OVER = 0.08;
+const float OVER = @OVER@;
 void vertex() {
 	vec3 pivot = (MODEL_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz;
 	vec3 z = normalize(MAIN_CAM_INV_VIEW_MATRIX[3].xyz - pivot);
@@ -34,6 +34,10 @@ void vertex() {
 vec3 to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 """
 
+## How far nearer the eye a board is tested against the depth than it is seen, in meters; a ray is on a board
+## that far before what is behind it too.
+const OVER := 0.08
+
 static var _shader: Shader
 static var _text: Shader
 static var _text_top: Shader
@@ -49,7 +53,7 @@ static func shader() -> Shader:
 shader_type spatial;
 render_mode unshaded, depth_draw_always, shadows_disabled, fog_disabled;
 uniform vec4 tint : source_color = vec4(1.0);
-""" + _TURN + """
+""" + _TURN.replace("@OVER@", str(OVER)) + """
 void fragment() {
 	ALBEDO = to_linear(COLOR.rgb) * tint.rgb;
 	ALPHA = COLOR.a * tint.a;
@@ -71,7 +75,7 @@ render_mode unshaded, cull_back, shadows_disabled, fog_disabled%s;
 uniform sampler2D atlas : filter_linear_mipmap;
 uniform float pixel_range = 0.0;
 uniform float outline_size = 0.0;
-""" % (", depth_test_disabled" if top else "") + _TURN + """
+""" % (", depth_test_disabled" if top else "") + _TURN.replace("@OVER@", str(OVER)) + """
 void fragment() {
 	vec4 texel = texture(atlas, UV);
 	if (pixel_range > 0.0) {
@@ -126,6 +130,25 @@ static func plate(vertices: PackedVector3Array) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.custom_aabb = AABB(Vector3.ONE * -reach, Vector3.ONE * reach * 2.0)
 	return mesh
+
+
+## Where the ray from [param origin] along [param direction] meets a board's plate, in the units of
+## [param direction] (the plate as the shader turns it, to the eye at [param head], about the world's
+## vertical [param up]; all in one space), or -1.0 if it misses the plate [param half] wide and high from
+## its middle [param pivot], or is past [param maximum]. The ray's end lies on the plate, not on a box round it.
+static func hit(origin: Vector3, direction: Vector3, pivot: Vector3, head: Vector3, up: Vector3, half: Vector2, maximum: float) -> float:
+	var z := head - pivot
+	if z.is_zero_approx(): return -1.0
+	z = z.normalized()
+	var across := direction.dot(z)
+	if absf(across) < 0.000001: return -1.0
+	var distance := (pivot - origin).dot(z) / across
+	if distance < 0.0 or distance > maximum: return -1.0
+	var side := up.cross(z)
+	var x := side.normalized() if not side.is_zero_approx() else (Vector3.RIGHT - z * z.x).normalized()
+	var off := origin + direction * distance - pivot
+	if absf(off.dot(x)) > half.x or absf(off.dot(z.cross(x))) > half.y: return -1.0
+	return distance
 
 
 ## The board [param part] is on, between it and [param card] (itself included), else null.

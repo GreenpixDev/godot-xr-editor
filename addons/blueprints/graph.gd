@@ -182,6 +182,7 @@ func structure_key() -> Array:
 	for edge: Dictionary in edges:
 		var shape := edge.duplicate()
 		shape.erase("vr_bends")
+		shape.erase(VR_SPACES)
 		wires.append(shape)
 	# A variable's box placed in the headset's graph (D-078) is placement too.
 	var kept: Array = []
@@ -1368,6 +1369,8 @@ func validate() -> PackedStringArray:
 			continue
 		if edge.has("vr_bends") and not _valid_bends(edge["vr_bends"]):
 			errors.append("A connection has invalid VR bends.")
+		if edge.has(VR_SPACES) and not valid_spaces(edge[VR_SPACES]):
+			errors.append("A connection has invalid VR spaces.")
 		var from_block := find_node(edge["from"])
 		var to_block := find_node(edge["to"])
 		var outputs := ports(from_block, false)
@@ -1607,6 +1610,9 @@ static func valid_spaces(spaces: Variant) -> bool:
 			for key: Variant in entry["ends"] as Dictionary:
 				var spot: Variant = (entry["ends"] as Dictionary)[key]
 				if not key is String or not spot is Vector2 or not (spot as Vector2).is_finite(): return false
+		# The bends of a wire in this space, in meters (D-192).
+		for key: String in ["bends", "scene_bends", "variable_bends"]:
+			if entry.has(key) and not _valid_bends(entry[key]): return false
 	return true
 
 
@@ -1616,6 +1622,23 @@ static func space_place(entry: Dictionary, space: String) -> Dictionary:
 	if not spaces is Dictionary: return {}
 	var place: Variant = (spaces as Dictionary).get(space)
 	return place as Dictionary if place is Dictionary else {}
+
+
+## The key a wire's bends [param stored] ([code]"vr_bends"[/code], [constant SCENE_BENDS] or [constant
+## VARIABLE_BENDS]) have in a [constant VR_SPACES] place: the Riser keeps them in canvas meters there (D-192).
+static func riser_bends_key(stored: String) -> String:
+	return stored.trim_prefix("vr_")
+
+
+## Takes [param key] off [param entry]'s place in graph space [param space], and the place and the spaces
+## with it if that leaves them empty; for the snapshot a commit takes.
+static func erase_space_value(entry: Dictionary, space: String, key: String) -> void:
+	var spaces: Variant = entry.get(VR_SPACES)
+	if not spaces is Dictionary or not (spaces as Dictionary).get(space) is Dictionary: return
+	var place: Dictionary = (spaces as Dictionary)[space]
+	place.erase(key)
+	if place.is_empty(): (spaces as Dictionary).erase(space)
+	if (spaces as Dictionary).is_empty(): entry.erase(VR_SPACES)
 
 
 ## Sets [param key] of [param entry]'s place in graph space [param space] to [param value], making the

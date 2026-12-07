@@ -142,6 +142,8 @@ class Pin:
 	var stem: MeshInstance3D
 	var shape: MeshInstance3D
 	var flag: Node3D
+	## The board of a connector's tag ([constant XRERiserTags.BOARD]) in [member flag]; null without one.
+	var board: Node3D
 	## The value's token on its end, as a card's (the author, 2026-11-30): a plug or a puck as Values says,
 	## its width, whether it is a plug, its middle's x in its own space; the adapter of a Target (D-059).
 	var cube: Node3D
@@ -873,6 +875,7 @@ static func _add_pins(card: XREBlueprintCanvas.Card, parts: Parts, graph: XREBlu
 				if named: pin.flag = _add_flag(pin.root, name)
 			elif kind != "value" and (named or tagged):
 				pin.flag = XRERiserConnectors.add_tag(pin.root, name if named else "", shown if tagged else "", color, pin.mode == Mode.CONNECTOR)
+				pin.board = pin.flag.get_node(^"Board") as Node3D
 				if pin.mode == Mode.FITTING: pin.tag_at = XRERiserConnectors.fitted_tag(parts, pin, kind, exec_outs.find(index), exec_outs.size())
 			if adapter or valued:
 				var type := XREBlueprintGraph.OBJECT if adapter else -1
@@ -947,7 +950,9 @@ static func _add_variable_pin(card: XREBlueprintCanvas.Card, parts: Parts, graph
 			pin.ring = _part(pin.root, _mesh(&"lock", 0.0), Color.WHITE, Vector3.ZERO)
 			pin.ring.name = "Pinned"
 	if not options.connectors: pin.flag = _add_flag(pin.root, "Variable")
-	else: pin.flag = XRERiserConnectors.add_tag(pin.root, "Variable", "", color, true)
+	else:
+		pin.flag = XRERiserConnectors.add_tag(pin.root, "Variable", "", color, true)
+		pin.board = pin.flag.get_node(^"Board") as Node3D
 	var socket := XREBlueprintCanvas.Socket.new()
 	socket.kind = XREBlueprintCanvas.VARIABLE
 	socket.key = "variable"
