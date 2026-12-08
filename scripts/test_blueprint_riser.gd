@@ -406,6 +406,17 @@ func _test_tag_graph(card: XREBlueprintCanvas.Card, doc: XREBlueprintDocument) -
 	_canvas.call("_set_level", card, 0)
 	_canvas.call("_flush_tags")
 	_check(far < labels and (tags.get("_labels") as Array).size() == labels, "a node at the farthest level hides its tags: %d of %d labels, then all again" % [far, labels])
+	# Graph detail By distance, levels 1 and 2 hide a node's flags and values: so do the graph's meshes.
+	_canvas.set_detail(s.BY_DISTANCE, s.NORMAL)
+	var own_labels := card.merge.get_board_labels().size()
+	_canvas.call("_set_level", card, 1)
+	_canvas.call("_flush_tags")
+	var level_one := (tags.get("_labels") as Array).size()
+	_canvas.call("_set_level", card, 0)
+	_canvas.call("_flush_tags")
+	_check(own_labels > 0 and card.merge.get_board_labels().size() == own_labels and level_one == labels - own_labels and (tags.get("_labels") as Array).size() == labels,
+			"level 1 drops the node's %d tag labels from the graph's text: %d of %d, then all again" % [own_labels, level_one, labels])
+	_canvas.set_detail(s.FULL, s.NORMAL)
 	# A rebuild takes every node's tags in anew.
 	_canvas.rebuild(doc.graph)
 	var after := 0

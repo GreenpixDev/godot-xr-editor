@@ -1130,7 +1130,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"title": "Tag drawing",
 		"values": [PER_NODE, PER_GRAPH],
 		"labels": ["Per node", "Per graph"],
-		"hint": "With Riser connectors. Per node: each node's name tags are drawn with it, as before. Per graph: the tags of all nodes standing still are one mesh for the whole graph; fewer draw calls. Where tags of two nodes overlap half see-through, which shows through may differ.",
+		"hint": "With Riser connectors. Per node: each node's name tags are drawn with it, as before. Per graph: the tags of all nodes standing still are one mesh for the whole graph; fewer draw calls. A wire behind a tag no longer shows through its plate.",
 	},
 	GRAPH_DETAIL: {
 		"category": Category.GRAPHICS,
