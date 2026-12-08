@@ -454,6 +454,14 @@ class Card:
 	var level := 0
 	var target_level := 0
 	var held_frame := -10
+	## The pass of [method XREBlueprintCanvas._lay_held] that laid it last: a node held and a neighbour of another
+	## held one is laid once in a frame, and only the wires of the nodes of the pass are laid again.
+	var lay_pass := 0
+	## Tag drawing Per graph: it moved again within a few frames of a move, and draws its own tags till it
+	## stands; the frame it last moved in.
+	var tags_moving := false
+	var tags_stirred := -100
+	var tags_place := Transform3D.IDENTITY
 	## Its plate and large title at level 2, made when it first gets there.
 	var plate: MeshInstance3D
 	var plate_titles: Array[Label3D] = []
@@ -1526,6 +1534,108 @@ var _riser_wires: Dictionary[int, Array] = {}
 var _reaching := -1
 ## Where the scene object of each Target wire is, by its block and port: a Riser pin turns to it.
 var _scene_ends: Dictionary[Vector2i, Vector3] = {}
+## While [method rebuild] lays the belts: a node they move is merged by the rebuild's last loop, not twice.
+var _building := false
+## The pass of [method _lay_held] (see [member Card.lay_pass]); the list of one id it is given for one node.
+var _lay_pass := 0
+var _one_id: Array[int] = [0]
+## No wires of a node in [member _riser_wires]: one empty list, not one made at each look.
+const NO_WIRES: Array = []
+## Buffers of [method _lay_belt] and [method _lay_end], grown to the most pins a node has had: the belts and ends
+## of a held node are laid each frame without allocating (invariant 4).
+var _in_wanted := PackedFloat32Array()
+var _in_pinned := PackedByteArray()
+var _in_pins: Array[XREBlueprintRiser.Pin] = []
+var _out_wanted := PackedFloat32Array()
+var _out_pinned := PackedByteArray()
+var _out_pins: Array[XREBlueprintRiser.Pin] = []
+var _belt_angles := PackedFloat32Array()
+var _end_wanted := PackedVector2Array()
+var _end_exec := PackedByteArray()
+var _end_pinned := PackedByteArray()
+var _end_spots := PackedVector2Array()
+var _end_places := PackedVector2Array()
+var _end_pins: Array[XREBlueprintRiser.Pin] = []
+
+
+## Tag drawing (stage 7 of docs/graph_3d_riser.md): Per graph draws the tags of every settled Riser node as the
+## graph's own meshes ([XRERiserTagMerge]); Per node, each node's with it, as before. How many nodes draw their own
+## tags now because they moved twice in a few frames ([member Card.tags_moving]).
+var _tags_per_graph := false
+var _tag_merge: XRERiserTagMerge
+var _tags_moving := 0
+## For the tests and probes: how many times the frame's check took a node's tags in again where it stood after a
+## move, and how many times one began to draw its own while it moves.
+var tags_retaken := 0
+var tags_evicted := 0
+
+
+## Tag drawing as a value of [constant XREFeatureSettings.TAG_DRAWING]: Per node or Per graph. Returns whether
+## it changed.
+func set_tag_drawing(mode: StringName) -> bool:
+	var per_graph := mode == XREFeatureSettings.PER_GRAPH
+	if per_graph == _tags_per_graph: return false
+	_pick_version += 1
+	_tags_per_graph = per_graph
+	if per_graph and _tag_merge == null: _tag_merge = XRERiserTagMerge.new(self)
+	_tags_moving = 0
+	for card: Card in _cards:
+		card.tags_moving = false
+		if card.merge != null: _merge_card(card)
+	_flush_tags()
+	return true
+
+
+## Tag drawing Per graph, last in the frame's merges: a node taken in that moved since (an undo, a turn of the
+## hand, inspect) is taken in again where it stands, or, moved again within [constant LOOSE_FRAMES] frames, draws
+## its own tags till it stands that long; then the graph's tags merge again if any changed. Allocates nothing
+## while nothing moves.
+func _flush_tags() -> void:
+	if _tag_merge == null: return
+	if _tags_per_graph and riser():
+		var frame := Engine.get_process_frames()
+		for card: Card in _cards:
+			var now := card.node.transform
+			if card.tags_moving:
+				if not now.is_equal_approx(card.tags_place):
+					card.tags_place = now
+					card.tags_stirred = frame
+				elif frame - card.tags_stirred > LOOSE_FRAMES:
+					card.tags_moving = false
+					_tags_moving -= 1
+					if card.merge != null: _merge_card(card)
+				continue
+			if not _tag_merge.holds(card.id) or now.is_equal_approx(_tag_merge.place_of(card.id)): continue
+			if frame - card.tags_stirred <= LOOSE_FRAMES:
+				card.tags_moving = true
+				_tags_moving += 1
+				tags_evicted += 1
+				card.tags_place = now
+				card.tags_stirred = frame
+				_merge_card(card)
+				continue
+			card.tags_stirred = frame
+			tags_retaken += 1
+			_tag_merge.join(card.id, card.merge, now)
+	if _tag_merge.dirty: _tag_merge.merge()
+
+
+## Grows the layout's buffers to hold [param pins] pins; they never shrink.
+func _grow_lay_buffers(pins: int) -> void:
+	if _belt_angles.size() >= pins: return
+	_in_wanted.resize(pins)
+	_out_wanted.resize(pins)
+	_belt_angles.resize(pins)
+	_in_pinned.resize(pins)
+	_out_pinned.resize(pins)
+	_end_exec.resize(pins)
+	_end_pinned.resize(pins)
+	_end_wanted.resize(pins)
+	_end_spots.resize(pins)
+	_end_places.resize(pins)
+	_in_pins.resize(pins)
+	_out_pins.resize(pins)
+	_end_pins.resize(pins)
 
 
 ## Lays the belts of the Riser nodes as the draw.io rule does ([XRERiserBelts]), and the connectors on their
@@ -1547,20 +1657,20 @@ func _lay_belts(only: Card = null) -> void:
 		for card: Card in _cards: _lay_belt(card)
 		return
 	_lay_belt(only)
-	for wire: Wire in _riser_wires.get(only.id, []):
-		for card: Card in [wire.from, wire.to]:
-			if card != null and card != only: _lay_belt(card)
+	for wire: Wire in _riser_wires.get(only.id, NO_WIRES):
+		if wire.from != null and wire.from != only: _lay_belt(wire.from)
+		if wire.to != null and wire.to != only: _lay_belt(wire.to)
 
 
 func _lay_belt(card: Card) -> void:
 	if card.riser == null: return
 	var parts := card.riser
 	var inverse := card.node.transform.affine_inverse()
-	var wires: Array = _riser_wires.get(card.id, [])
+	var wires: Array = _riser_wires.get(card.id, NO_WIRES)
 	var moved := false
-	var wanted: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array()]
-	var pinned: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
-	var belts: Array[Array] = [[], []]
+	_grow_lay_buffers(parts.pins.size())
+	var inputs := 0
+	var outputs := 0
 	for pin: XREBlueprintRiser.Pin in parts.pins:
 		# An end's connectors are laid together, below.
 		if pin.mode == XREBlueprintRiser.Mode.CONNECTOR: continue
@@ -1585,22 +1695,34 @@ func _lay_belt(card: Card) -> void:
 		if pin.mode != XREBlueprintRiser.Mode.BELT:
 			moved = XREBlueprintRiser.pose(card, parts, pin) or moved
 			continue
-		var side := 0 if pin.input else 1
-		wanted[side].append(XRERiserBelts.angle_of(pull) if not pin.pinned else pin.angle)
-		pinned[side].append(1 if pin.pinned else 0)
-		belts[side].append(pin)
+		var angle := XRERiserBelts.angle_of(pull) if not pin.pinned else pin.angle
+		if pin.input:
+			_in_wanted[inputs] = angle
+			_in_pinned[inputs] = 1 if pin.pinned else 0
+			_in_pins[inputs] = pin
+			inputs += 1
+		else:
+			_out_wanted[outputs] = angle
+			_out_pinned[outputs] = 1 if pin.pinned else 0
+			_out_pins[outputs] = pin
+			outputs += 1
+	var fixed := _belt_mode == XREFeatureSettings.FIXED
 	for side: int in 2:
-		var angles := XRERiserBelts.lay(wanted[side], pinned[side], belts[side].size(), _belt_mode == XREFeatureSettings.FIXED, parts.half)
-		for index: int in belts[side].size():
-			var pin: XREBlueprintRiser.Pin = belts[side][index]
+		var count := inputs if side == 0 else outputs
+		var pins := _in_pins if side == 0 else _out_pins
+		if side == 0: XRERiserBelts.lay_into(_belt_angles, _in_wanted, _in_pinned, count, fixed, parts.half)
+		else: XRERiserBelts.lay_into(_belt_angles, _out_wanted, _out_pinned, count, fixed, parts.half)
+		for index: int in count:
+			var pin := pins[index]
 			# Within a degree it stays as it is: no merge again for a hair.
-			if absf(angle_difference(pin.angle, angles[index])) > BELT_STEP: pin.angle = angles[index]
+			if absf(angle_difference(pin.angle, _belt_angles[index])) > BELT_STEP: pin.angle = _belt_angles[index]
 			moved = XREBlueprintRiser.pose(card, parts, pin) or moved
 	if parts.connectors:
-		for input: bool in [true, false]: moved = _lay_end(card, inverse, wires, input) or moved
+		moved = _lay_end(card, inverse, wires, true) or moved
+		moved = _lay_end(card, inverse, wires, false) or moved
 	if moved:
 		_pick_version += 1
-		_merge_card(card)
+		if not _building: _merge_card(card)
 
 
 ## Where [param wire] of [param card]'s [param pin] ends away from it (the canvas's space): the other node, or
@@ -1623,41 +1745,40 @@ func _pin_wire_end(card: Card, pin: XREBlueprintRiser.Pin, wire: Wire) -> Vector
 func _lay_end(card: Card, inverse: Transform3D, wires: Array, input: bool) -> bool:
 	var parts := card.riser
 	var fixed := _belt_mode == XREFeatureSettings.FIXED
-	var side: Array[XREBlueprintRiser.Pin] = []
-	var wanted := PackedVector2Array()
-	var exec := PackedByteArray()
-	var pinned := PackedByteArray()
-	var spots := PackedVector2Array()
+	_grow_lay_buffers(parts.pins.size())
+	var count := 0
 	# The execution first, as the mockup lists an end: of two pulled to one place it goes inward.
-	for execution: bool in [true, false]:
+	for pass_index: int in 2:
+		var execution := pass_index == 0
 		for pin: XREBlueprintRiser.Pin in parts.pins:
 			if pin.exec != execution or pin.input != input or pin.mode != XREBlueprintRiser.Mode.CONNECTOR: continue
 			var sum := Vector3.ZERO
-			var count := 0
+			var ends := 0
 			for wire: Wire in wires:
 				var far := _pin_wire_end(card, pin, wire)
 				if far == Vector3.INF: continue
 				sum += inverse * far
-				count += 1
+				ends += 1
 			if pin.input and _scene_ends.has(Vector2i(card.id, pin.index)):
 				sum += inverse * _scene_ends[Vector2i(card.id, pin.index)]
-				count += 1
+				ends += 1
 			# Belt ports Fixed: nothing is pinned.
 			if fixed: pin.pinned = false
-			side.append(pin)
-			wanted.append(Vector2(sum.x, sum.z) / count if count > 0 else XRERiserEnds.FREE)
-			exec.append(1 if pin.exec else 0)
-			pinned.append(1 if pin.pinned else 0)
-			spots.append(pin.spot)
-	if side.is_empty(): return false
-	var places := XRERiserEnds.lay(wanted, exec, pinned, spots, parts.end_limit, fixed)
+			_end_pins[count] = pin
+			_end_wanted[count] = Vector2(sum.x, sum.z) / ends if ends > 0 else XRERiserEnds.FREE
+			_end_exec[count] = 1 if pin.exec else 0
+			_end_pinned[count] = 1 if pin.pinned else 0
+			_end_spots[count] = pin.spot
+			count += 1
+	if count == 0: return false
+	XRERiserEnds.lay_into(_end_places, _end_wanted, _end_exec, _end_pinned, _end_spots, count, parts.end_limit, fixed)
 	var changed := false
-	for index: int in side.size():
-		var pin := side[index]
+	for index: int in count:
+		var pin := _end_pins[index]
 		# Against where it stands: a pin an undo gave another place is one that stands off it.
 		var stands := Vector2(pin.root.position.x, pin.root.position.z)
-		var off := stands.distance_to(places[index]) > (0.00001 if pin.pinned else END_STEP)
-		pin.spot = places[index] if off else stands
+		var off := stands.distance_to(_end_places[index]) > (0.00001 if pin.pinned else END_STEP)
+		pin.spot = _end_places[index] if off else stands
 		changed = changed or off or pin.ring.visible != pin.pinned
 	if not changed: return false
 	XRERiserConnectors.lay(card, parts, input)
@@ -1913,9 +2034,9 @@ func preview_carry(id: int, turn: Basis, contact: Vector3, local_contact: Vector
 	card.node.global_basis = turn * card.node.global_basis
 	card.tilt = (yaw.inverse() * card.node.basis.orthonormalized()).orthonormalized()
 	card.node.global_position = contact - card.node.global_basis * local_contact
-	_lay_held([id])
+	_lay_held_one(id)
 	_face_riser(card)
-	update_wires()
+	_update_held_wires()
 
 
 ## Node height Stretch (D-188): whether node [param id] can be made taller.
@@ -1985,10 +2106,10 @@ func _preview_size(card: Card, stretch: float, widen: Vector2, middle: Vector3) 
 	if sized: XREBlueprintRiser.stretch_to(card, card.riser, stretch, widen)
 	card.node.global_position = middle
 	if starts and _loose.has(id): _loose[id] = false
-	_lay_held([id])
+	_lay_held_one(id)
 	if starts: _merge_card(card)
 	if sized: XREBlueprintFocus.lay_cover(card.node)
-	update_wires()
+	_update_held_wires()
 
 
 ## The second hand let the stretched node go: it is drawn as any held node again.
@@ -2105,7 +2226,7 @@ func preview_column(ids: Array[int], starts: Array[Vector3], yaws: Array[float],
 		card.yaw = wrapf(yaws[index] + angle, -PI, PI)
 		_orient(card)
 	_lay_held(ids)
-	update_wires()
+	_update_held_wires()
 
 
 ## Riser nodes held (a drag, a group, a column), with their neighbours, drawn unmerged till a few frames after
@@ -2118,13 +2239,45 @@ var _loose_frame := 0
 const LOOSE_FRAMES := 3
 
 
-## Lays the belts of the held nodes of [param ids] and their neighbours, loosened first.
+## Lays the belts of the held nodes of [param ids] and their neighbours, loosened first: each of them once, a
+## pass of its own ([member Card.lay_pass]) that [method _update_held_wires] lays the wires of.
 func _lay_held(ids: Array[int]) -> void:
+	_lay_pass += 1
 	for id: int in ids:
 		var card := _find_card(id)
-		if card == null or card.riser == null: continue
+		if card == null: continue
+		if card.riser == null:
+			card.lay_pass = _lay_pass
+			continue
 		_loosen(card)
-		_lay_belts(card)
+		_lay_once(card)
+		for wire: Wire in _riser_wires.get(card.id, NO_WIRES):
+			if wire.from != null: _lay_once(wire.from)
+			if wire.to != null: _lay_once(wire.to)
+
+
+## [method _lay_held] of node [param id] alone, without a list to make.
+func _lay_held_one(id: int) -> void:
+	_one_id[0] = id
+	_lay_held(_one_id)
+
+
+## Lays [param card]'s belt unless this pass laid it already.
+func _lay_once(card: Card) -> void:
+	if card.lay_pass == _lay_pass: return
+	card.lay_pass = _lay_pass
+	_lay_belt(card)
+
+
+## After [method _lay_held]: lays again the wires of the nodes its pass laid (the held ones and their
+## neighbours, whose pins it moved), their variables' links, and the arrowheads; the other wires did not move.
+func _update_held_wires() -> void:
+	_pick_version += 1
+	for wire: Wire in _wires:
+		if wire.from != null and wire.from.lay_pass == _lay_pass or wire.to != null and wire.to.lay_pass == _lay_pass: _update_wire(wire)
+	for link: Wire in _variable_links:
+		if link.from != null and link.from.lay_pass == _lay_pass: _update_variable_link(link)
+	_lay_arrows()
 
 
 ## Draws [param card] and its neighbours unmerged while it is held.
@@ -2133,11 +2286,15 @@ func _loosen(card: Card) -> void:
 	if not _loose.has(card.id):
 		_loose[card.id] = false
 		_merge_card(card)
-	for wire: Wire in _riser_wires.get(card.id, []):
-		for other: Card in [wire.from, wire.to]:
-			if other == null or _loose.has(other.id): continue
-			_loose[other.id] = false
-			_merge_card(other)
+	for wire: Wire in _riser_wires.get(card.id, NO_WIRES):
+		if wire.from != null: _loosen_one(wire.from)
+		if wire.to != null: _loosen_one(wire.to)
+
+
+func _loosen_one(other: Card) -> void:
+	if _loose.has(other.id): return
+	_loose[other.id] = false
+	_merge_card(other)
 
 
 ## Merges the loose nodes again, the hold over.
@@ -2438,6 +2595,8 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 	_cards.clear()
 	_loose.clear()
 	_stretching = -1
+	if _tag_merge != null: _tag_merge.clear()
+	_tags_moving = 0
 	_level_queue.clear()
 	# The title over a far card (D-172) was the old card's: it goes until a ray is on a new one (D-173).
 	_tip_right = -1
@@ -2707,8 +2866,10 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 		# Drawn at all, the wire a link hides is faint (D-074).
 		if wire.link != null: set_wire_seen(wire, &"link", LINK_SEEN)
 		_wires.append(wire)
-	# Riser: the pins turn to their wires before the wires are laid.
+	# Riser: the pins turn to their wires before the wires are laid; the cards are merged once, at the end.
+	_building = true
 	_lay_belts()
+	_building = false
 	_build_parts()
 	# New cards show the head what the settings say at once, not when it next moves (D-115).
 	_face_cards()
@@ -2725,6 +2886,7 @@ func rebuild(graph: XREBlueprintGraph) -> void:
 	_apply_levels()
 	for card: Card in _cards:
 		if card.level == 0: _merge_card(card)
+	_flush_tags()
 
 
 ## The port type a pure [param block]'s frame and icon take, -1 for none: its
@@ -3662,7 +3824,8 @@ func preview_group(ids: Array[int], starts: Array[Vector3], shift: Vector3) -> v
 		card.node.position = starts[index] + shift
 		_orient(card)
 	_lay_held(ids)
-	update_wires()
+	if riser(): _update_held_wires()
+	else: update_wires()
 
 
 ## Live geometry only; a preview never modifies the resource or undo history.
@@ -3673,8 +3836,10 @@ func preview_move(id: int, point: Vector3) -> void:
 	card.held_frame = Engine.get_process_frames()
 	card.node.position = point
 	_orient(card)
-	if card.riser != null: _lay_held([id])
-	update_wires()
+	if card.riser != null:
+		_lay_held_one(id)
+		_update_held_wires()
+	else: update_wires()
 
 
 ## Previews position and orientation without touching the graph resource; a
@@ -3695,10 +3860,12 @@ func preview_transform(id: int, pose: Transform3D) -> void:
 		if resized:
 			XREBlueprintRiser.stretch_to(card, card.riser, card.riser.kept_stretch, card.riser.kept_widen)
 			if _loose.has(id): _loose[id] = false
-		_lay_held([id])
+		_lay_held_one(id)
 		_face_riser(card)
 		# Only as it takes a size back: this runs every frame of a hold.
 		if resized: XREBlueprintFocus.lay_cover(card.node)
+		_update_held_wires()
+		return
 	update_wires()
 
 
@@ -4111,8 +4278,8 @@ func preview_grab(id: int, contact: Vector3, local_contact: Vector3, head: Vecto
 		# A Riser node keeps its orientation in the hand (docs/graph_3d_riser.md, item 6).
 		_orient(card)
 		card.node.global_position = contact - card.node.global_basis * local_contact
-		_lay_held([id])
-		update_wires()
+		_lay_held_one(id)
+		_update_held_wires()
 		return
 	if not _faces(card):
 		# It turns to the head about the vertical, in steps of 15° with a margin, so
@@ -6189,6 +6356,7 @@ func _apply_merge_mode(mode: StringName) -> bool:
 	_merge_whole = whole
 	XRECardMerge.faces = whole
 	for card: Card in _cards: _merge_card(card)
+	_flush_tags()
 	return true
 
 
@@ -6207,6 +6375,7 @@ func _merge_card(card: Card) -> void:
 		if card.merge != null:
 			card.merge.release()
 			card.merge = null
+		if _tag_merge != null: _tag_merge.leave(card.id)
 		return
 	if card.merge == null:
 		card.merge = XRECardMerge.new(card.node)
@@ -6232,7 +6401,13 @@ func _merge_card(card: Card) -> void:
 		if not stretching: _card_labels(card.node, labels, loose)
 		card.merge.set_labels(labels)
 	if _detail: card.merge.set_hidden(_level_hidden(card))
+	# Tag drawing Per graph: a settled node's tags are the graph's; held, stretched or moving, its own.
+	var out := _tags_per_graph and card.riser != null and not loose and not stretching and not card.tags_moving
+	card.merge.boards_out = out
 	card.merge.merge()
+	if _tag_merge != null:
+		if out: _tag_merge.join(card.id, card.merge, card.node.transform)
+		else: _tag_merge.leave(card.id)
 	if _watches():
 		card.merge.state = XRECardMerge.card_state(card.node, _merge_text)
 		if check_merges: card.node.set_meta(&"merge_parts", _part_states(card.node))
@@ -6271,6 +6446,7 @@ func _apply_text_merging(merged: bool) -> bool:
 			card.merge = null
 	_merge_text = merged
 	for card: Card in _cards: _merge_card(card)
+	_flush_tags()
 	return true
 
 
@@ -6763,7 +6939,9 @@ static func _flat_parts(node: Node, into: Array[GeometryInstance3D], no_pins: bo
 ## it. For the tests, with [member check_merges] every card is checked each frame and each one found is counted.
 func _merge_changed() -> void:
 	if not _loose.is_empty() and Engine.get_process_frames() - _loose_frame > LOOSE_FRAMES: _settle()
-	if not _watches() or _cards.is_empty() or not is_visible_in_tree(): return
+	if not _watches() or _cards.is_empty() or not is_visible_in_tree():
+		_flush_tags()
+		return
 	var checks := _cards.size() if check_merges else mini(MERGE_CHECKS, _cards.size())
 	for step: int in checks:
 		_merge_turn = (_merge_turn + 1) % _cards.size()
@@ -6775,6 +6953,7 @@ func _merge_changed() -> void:
 			stale_merges += 1
 			push_warning("XREBlueprintCanvas: card %d changed with no merge after it: %s" % [card.id, _changed_parts(card)])
 		_merge_card(card)
+	_flush_tags()
 
 
 ## Card merged (D-170): merges [param card] again if anything under it changed since its last merge: for the

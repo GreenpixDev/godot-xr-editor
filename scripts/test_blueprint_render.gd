@@ -241,6 +241,15 @@ func _test_riser_tags() -> void:
 			if mesh.visible and (mesh.mesh as ArrayMesh).custom_aabb.has_volume(): plate_meshes += 1
 		_check(not boards.is_empty() and card.merge.get_board_text_mesh() != null and plate_meshes == 1,
 				"%s: the card's %d tag(s) merge into one mesh of plates and one of text: %d of plates" % [look, boards.size(), plate_meshes])
+		# Tag drawing Per graph (stage 7): the same boards as the graph's meshes draw as the card's own.
+		canvas.set_tag_drawing(s.PER_GRAPH)
+		var whole := await _capture("tags_%s_graph" % look)
+		var tag_merge := canvas.get("_tag_merge") as XRERiserTagMerge
+		var graph_differ := _differing(merged, whole, "tags_%s_graph_diff" % look)
+		print("test_blueprint_render: tags %s, Per graph against Per node: %d pixel(s) differ" % [look, graph_differ])
+		_check(tag_merge.mesh_count() == 2 and card.merge.get_board_text_mesh() == null and graph_differ <= TAG_PIXELS,
+				"%s: the tags drawn Per graph draw as Per node: %d pixel(s) differ" % [look, graph_differ])
+		canvas.set_tag_drawing(s.PER_NODE)
 		canvas.call("_loosen", card)
 		canvas.set("_loose_frame", 1 << 40)
 		var held := await _capture("tags_%s_held" % look)

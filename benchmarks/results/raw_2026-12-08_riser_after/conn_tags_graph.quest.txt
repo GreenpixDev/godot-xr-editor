@@ -1,0 +1,191 @@
+quest: headset ready, Godot 4.7.2.stable-meta
+quest: unattended: proximity sensor and Guardian off; the headset stays awake on a desk
+quest: unattended: the headset was asleep; waiting 15 s for its shell before the editor starts
+quest: closing the Godot editor in the headset (unsaved changes there are lost)
+quest: opening the project in the headset; the editor in VR follows once the panel has loaded it
+quest: log logs/quest_2026-12-08T21-01-02.log; stops after the graph lab's end
+23:01:19.128  1521  1569 I ActivityManager: Start proc 29228:org.godotengine.editor.v4.meta/u0a145 for top-activity {org.godotengine.editor.v4.meta/org.godotengine.editor.ProjectManager}
+23:01:19.810 29228 29269 I godot   : Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+23:01:19.952 29228 29269 I godot   : Vulkan 1.1.295 - Forward Mobile - Using Device #0: Qualcomm - Adreno (TM) 650
+23:01:47.101 29228 29269 I godot   : XR Editor: features graph_space=cards, riser_ports=belts, port_value=parts_and_tags, parts_behind=flush, belt_ports=draw_io, pipe_route=to_neighbour, riser_layout=columns, node_names=icon_and_name, name_overflow=icon_only, name_facing=after_45, name_tip=auto, node_height=stretches, node_sides=stretches, stretch_from=both_ways, pure_shape=die_and_sensor, node_grab=as_object, node_inspect=to_hand, node_turn=returns, box_wires=from_centre, turn_grid=off, node_facing=on, node_volume=flat, node_back=blank, pin_place=both_faces, card_mirror=on, sign_ports=rim, graph_turn=fixed, graph_parts=whole, port_display=sphere, node_style=archetypes, node_shrink=system, node_heading=member, composite_values=split, port_shapes=off, window_shape=flat, value_input=plugs, target_input=adapter, animation_wait=finished_port, variable_input=boxes, token_tray=off, scene_create=off, card_plus=hidden, delete_icons=shown, color_input=globe, axis_scale=stick, focus=front, defocus=dim, hover_outline=off, link_preview=variables, link_wire
+23:01:47.110 29228 29269 I godot   : XR Editor: OpenXR is not running, VR view is off. Start the editor with --xr-mode on to enable it.
+23:01:48.777 29228 29269 I godot   : XR Editor: opening the editor in VR on res://benchmarks/play_check.tscn with ["--xre-graph-lab", "--xre-graph-lab-steps=closed,open,open_big2,open_graph100,closed", "--xre-lab-feature=node_turn=returns", "--xre-lab-feature=defocus=dim", "--xre-lab-feature=hover_outline=off", "--xre-lab-feature=focus=front", "--xre-lab-feature=graph_space=riser", "--xre-lab-feature=riser_ports=connectors", "--xre-lab-feature=port_value=tags_only", "--xre-lab-feature=tag_drawing=per_graph"].
+23:01:48.925  1521  1569 I ActivityManager: Start proc 29322:org.godotengine.editor.v4.meta:GodotXRGame/u0a145 for next-top-activity {org.godotengine.editor.v4.meta/org.godotengine.editor.GodotXRGame}
+23:01:49.153 29322 29358 I godot   : Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+23:01:49.863 29322 29358 I godot   : OpenXR: Created instance for OpenXR 1.1.54
+23:01:49.863 29322 29358 I godot   : OpenXR: Running on OpenXR runtime:  Oculus   210.137.0
+23:01:49.870 29322 29358 I godot   : OpenXR: XrGraphicsRequirementsVulkan2KHR:
+23:01:49.870 29322 29358 I godot   :  - minApiVersionSupported:  1.0.0
+23:01:49.870 29322 29358 I godot   :  - maxApiVersionSupported:  1.2.0
+23:01:49.878 29322 29358 I godot   : VulkanHooks detected (e.g. OpenXR): Force-disabling Swappy Frame Pacing.
+23:01:49.878 29322 29358 I godot   : Vulkan 1.1.295 - Forward Mobile - Using Device #0: Qualcomm - Adreno (TM) 650
+23:01:51.054 29322 29358 I godot   : [2.01 s] XR Editor: OpenXR session created.
+23:01:51.054 29322 29358 I godot   : XR Editor: OpenXR session created, setting up controller actions.
+23:01:51.054 29322 29358 I godot   : XR Editor: controller action set attached to the editor's OpenXR session.
+23:01:51.074 29322 29358 I godot   : OpenXR: failed to attach action sets! [ XR_ERROR_VALIDATION_FAILURE ]
+23:01:54.459 29322 29358 E godot   : WARNING: Property not found: 'xr/openxr/extensions/automatically_request_runtime_permissions'.
+23:01:54.459 29322 29358 E godot   :    at: get_setting_with_override (core/config/project_settings.cpp:435)
+23:02:02.572 29322 29358 I godot   : [13.528 s] XR Editor: OpenXR session state IDLE.
+23:02:02.630 29322 29358 I godot   : [13.586 s] XR Editor: OpenXR session state READY (session begun).
+23:02:02.634 29322 29358 I godot   : [13.591 s] XR Editor: frame 1 waited, 0.0 ms after the previous wait, 0 frame(s) begun so far, low-processor mode was false.
+23:02:02.635 29322 29358 I godot   : XR Editor: controller trackers left_hand and right_hand added.
+23:02:02.825 29322 29358 I godot   : [13.782 s] XR Editor: frame 1 begun.
+23:02:02.963 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:02.970 29322 29358 I godot   : [13.926 s] XR Editor: frame 1 was waited but not begun before the next xrWaitFrame; drew it now: begun.
+23:02:02.970 29322 29358 I godot   : [13.926 s] XR Editor: frame 2 waited, 335.4 ms after the previous wait, 1 frame(s) begun so far, low-processor mode was false.
+23:02:02.993 29322 29358 I godot   : [13.949 s] XR Editor: frame 2 begun.
+23:02:02.996 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:02.999 29322 29358 I godot   : [13.956 s] XR Editor: OpenXR session state SYNCHRONIZED.
+23:02:03.022 29322 29358 I godot   : [13.979 s] XR Editor: OpenXR session state VISIBLE.
+23:02:03.022 29322 29358 I godot   : [13.979 s] XR Editor: OpenXR session state FOCUSED.
+23:02:03.022 29322 29358 I godot   : [13.979 s] XR Editor: frame 3 waited, 52.8 ms after the previous wait, 2 frame(s) begun so far, low-processor mode was false.
+23:02:03.027 29322 29358 I godot   : [13.984 s] XR Editor: frame 3 begun.
+23:02:03.041 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:03.213 29322 29358 I godot   : XR Editor: /user/hand/left interaction profile: /interaction_profiles/khr/simple_controller.
+23:02:03.213 29322 29358 I godot   : XR Editor: /user/hand/right interaction profile: /interaction_profiles/khr/simple_controller.
+23:02:03.213 29322 29358 I godot   : [14.17 s] XR Editor: frame 4 waited, 190.9 ms after the previous wait, 3 frame(s) begun so far, low-processor mode was false.
+23:02:03.216 29322 29358 I godot   : [14.172 s] XR Editor: frame 4 begun.
+23:02:03.218 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:03.718 29322 29358 I godot   : [14.675 s] XR Editor: frame 5 waited, 504.9 ms after the previous wait, 4 frame(s) begun so far, low-processor mode was false.
+23:02:03.720 29322 29358 I godot   : [14.677 s] XR Editor: frame 5 begun.
+23:02:03.723 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:03.729 29322 29358 I godot   : [14.686 s] XR Editor: frame 6 waited, 11.2 ms after the previous wait, 5 frame(s) begun so far, low-processor mode was false.
+23:02:03.732 29322 29358 I godot   : [14.689 s] XR Editor: frame 6 begun.
+23:02:03.735 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:03.796 29322 29358 I godot   : [14.752 s] XR Editor: frame 7 waited, 66.3 ms after the previous wait, 6 frame(s) begun so far, low-processor mode was false.
+23:02:03.798 29322 29358 I godot   : [14.754 s] XR Editor: frame 7 begun.
+23:02:03.800 29322 29358 I godot   : OpenXR: No viewport was marked with use_xr, there is no rendered output!
+23:02:14.292 29322 29358 I godot   : XR Editor: features graph_space=cards, riser_ports=belts, port_value=parts_and_tags, parts_behind=flush, belt_ports=draw_io, pipe_route=to_neighbour, riser_layout=columns, node_names=icon_and_name, name_overflow=icon_only, name_facing=after_45, name_tip=auto, node_height=stretches, node_sides=stretches, stretch_from=both_ways, pure_shape=die_and_sensor, node_grab=as_object, node_inspect=to_hand, node_turn=returns, box_wires=from_centre, turn_grid=off, node_facing=on, node_volume=flat, node_back=blank, pin_place=both_faces, card_mirror=on, sign_ports=rim, graph_turn=fixed, graph_parts=whole, port_display=sphere, node_style=archetypes, node_shrink=system, node_heading=member, composite_values=split, port_shapes=off, window_shape=flat, value_input=plugs, target_input=adapter, animation_wait=finished_port, variable_input=boxes, token_tray=off, scene_create=off, card_plus=hidden, delete_icons=shown, color_input=globe, axis_scale=stick, focus=front, defocus=dim, hover_outline=off, link_preview=variables, link_wire
+23:02:14.296 29322 29358 I godot   : XR Editor: OpenXR runtime Oculus 210.137.0, system Oculus Quest2.
+23:02:14.296 29322 29358 I godot   : XR Editor: render target (1440.0, 1584.0) per eye, play area mode 4, action sets [].
+23:02:14.297 29322 29358 I godot   : XR Editor: VR view MSAA 4x.
+23:02:14.565 29322 29358 I godot   : XR Editor: left_hand controller model oculus_touch_v3 for /interaction_profiles/khr/simple_controller (no model of its own).
+23:02:14.565 29322 29358 I godot   : XR Editor: right_hand controller model oculus_touch_v3 for /interaction_profiles/khr/simple_controller (no model of its own).
+23:02:14.566 29322 29358 I godot   : XR Editor: session begun.
+23:02:14.566 29322 29358 I godot   : XR Editor: display refresh rate 72.0 Hz, available [60.0, 72.0, 80.0, 90.0, 120.0].
+23:02:14.566 29322 29358 I godot   : XR Editor: VR frame loop on: V-Sync off, max_fps 0 (was 0), low-processor mode false.
+23:02:14.607 29322 29358 I godot   : XR Editor: foveated rendering on: level 3, dynamic.
+23:02:14.608 29322 29358 I godot   : XR Editor: VR view antialiasing auto: MSAA 4x, screen-space 0, TAA false, scale 1.0.
+23:02:14.608 29322 29358 I godot   : XR Editor: controls layout horizon_os (runtime layout horizon_os)
+23:02:15.647 29322 29358 I godot   : XR Editor: Blueprints VR D-052 loaded from /storage/emulated/0/Documents/Godot/graph-riser-518c1a/
+23:02:17.545 29322 29358 I godot   : [28.502 s] XR Editor: frame 8 waited, 13749.7 ms after the previous wait, 7 frame(s) begun so far, low-processor mode was false.
+23:02:18.300 29322 29358 I godot   : XR Editor: editor's 2D window hidden while in VR.
+23:02:18.328 29322 29358 I godot   : [29.285 s] XR Editor: frame 8 begun.
+23:02:18.445 29322 29358 I godot   : OpenXR: failed to begin frame [ XR_ERROR_CALL_ORDER_INVALID ]
+23:02:18.445 29322 29358 E godot   : WARNING: Foveation with subsampled images was enabled, but rendering features are in use that have forced it to be disabled.
+23:02:18.445 29322 29358 E godot   :    at: pre_draw_viewport (modules/openxr/openxr_api.cpp:2546)
+23:02:18.607 29322 29358 I godot   : OpenXR: failed to end frame! [ XR_ERROR_CALL_ORDER_INVALID ]
+23:02:18.610 29322 29358 I godot   : [29.566 s] XR Editor: frame 9 waited, 1064.1 ms after the previous wait, 8 frame(s) begun so far, low-processor mode was false.
+23:02:18.679 29322 29358 I godot   : [29.635 s] XR Editor: frame 9 begun.
+23:02:18.692 29322 29358 I godot   : [29.649 s] XR Editor: frame 10 waited, 82.5 ms after the previous wait, 9 frame(s) begun so far, low-processor mode was false.
+23:02:18.695 29322 29358 I godot   : [29.651 s] XR Editor: frame 10 begun.
+23:02:18.704 29322 29358 I godot   : [29.661 s] XR Editor: frame 11 waited, 12.2 ms after the previous wait, 10 frame(s) begun so far, low-processor mode was false.
+23:02:18.708 29322 29358 I godot   : [29.664 s] XR Editor: frame 11 begun.
+23:02:18.751 29322 29358 I godot   : [29.707 s] XR Editor: frame 12 waited, 46.2 ms after the previous wait, 11 frame(s) begun so far, low-processor mode was false.
+23:02:18.754 29322 29358 I godot   : [29.711 s] XR Editor: frame 12 begun.
+23:02:20.121 29322 29358 I godot   : [31.077 s] XR Editor: frame 86 was waited but not begun before the next xrWaitFrame; drew it now: begun.
+23:02:22.353 29322 29358 I godot   : OpenXR: failed to begin frame [ XR_ERROR_CALL_ORDER_INVALID ]
+23:02:22.356 29322 29358 I godot   : OpenXR: failed to end frame! [ XR_ERROR_CALL_ORDER_INVALID ]
+23:02:25.045 29322 29358 I godot   : XR Editor: 71 fps, 21 frame(s) late, slowest 147.2 ms, process 2144.9 ms mean 15794.6 ms longest, 20 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:25.047 29322 29358 I godot   : XR Editor: pipelines compiled: 6 for drawing, 16 specialized in the background, 374 for surfaces, 2 for meshes, 5 for 2D.
+23:02:30.041 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 7.0 ms mean 13.3 ms longest, 20 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:35.039 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 5.3 ms mean 6.6 ms longest, 20 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:36.856 29322 29358 I godot   : XR Editor: graph lab: feature node_turn=returns
+23:02:36.856 29322 29358 I godot   : XR Editor: graph lab: feature defocus=dim
+23:02:36.856 29322 29358 I godot   : XR Editor: graph lab: feature hover_outline=off
+23:02:36.856 29322 29358 I godot   : XR Editor: graph lab: feature focus=front
+23:02:37.381 29322 29358 I godot   : XR Editor: feature graph_space = riser (this run)
+23:02:37.381 29322 29358 I godot   : XR Editor: graph lab: feature graph_space=riser
+23:02:37.396 29322 29358 I godot   : XR Editor: feature riser_ports = connectors (this run)
+23:02:37.396 29322 29358 I godot   : XR Editor: graph lab: feature riser_ports=connectors
+23:02:37.406 29322 29358 I godot   : XR Editor: feature port_value = tags_only (this run)
+23:02:37.407 29322 29358 I godot   : XR Editor: graph lab: feature port_value=tags_only
+23:02:37.410 29322 29358 I godot   : XR Editor: feature tag_drawing = per_graph (this run)
+23:02:37.410 29322 29358 I godot   : XR Editor: graph lab: feature tag_drawing=per_graph
+23:02:37.410 29322 29358 I godot   : XR Editor: graph lab: closed
+23:02:37.416 29322 29358 I godot   : XR Editor: graph lab: view of scene [P: (-0.6, 0.7, -0.9), S: (1.2, 0.411445, 0.6)] and graph [P: (0.0, 0.0, 0.0), S: (0.0, 0.0, 0.0)] from 1.20 m, tangents 0.80 x 0.89.
+23:02:37.416 29322 29358 I godot   : XR Editor: graph lab: stopped 0 viewport(s), 0 branch(es), 0 script(s), 0 physics script(s).
+23:02:40.594 29322 29358 I godot   : XR Editor: 72 fps, 1 frame(s) late, slowest 142.7 ms, process 80.9 ms mean 683.4 ms longest, 26 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:40.594 29322 29358 I godot   : XR Editor: pipelines compiled: 0 for drawing, 0 specialized in the background, 32 for surfaces, 0 for meshes, 0 for 2D.
+23:02:42.389 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.39 ms per frame, of them facing the head 0.00 ms; ray routing 0.03 ms; manipulator 0.29 ms.
+23:02:42.389 29322 29358 I godot   : XR Editor: graph lab: frames 71 fps, VR view render CPU 0.69 ms, GPU 11.78 ms, process 156.01 ms, 26 draw calls.
+23:02:45.592 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 5.1 ms mean 5.3 ms longest, 26 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:47.401 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.42 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.38 ms.
+23:02:47.401 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.36 ms, GPU 12.30 ms, process 5.21 ms, 26 draw calls.
+23:02:50.590 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 5.2 ms mean 5.3 ms longest, 26 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:52.413 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.41 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.37 ms.
+23:02:52.413 29322 29358 I godot   : XR Editor: graph lab: frames 70 fps, VR view render CPU 0.37 ms, GPU 12.23 ms, process 5.18 ms, 26 draw calls.
+23:02:55.602 29322 29358 I godot   : XR Editor: 72 fps, 1 frame(s) late, slowest 31.2 ms, process 5.6 ms mean 8.6 ms longest, 26 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:02:57.397 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.41 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.37 ms.
+23:02:57.397 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.36 ms, GPU 12.30 ms, process 5.89 ms, 26 draw calls.
+23:02:57.397 29322 29358 I godot   : XR Editor: graph lab: open
+23:02:58.191 29322 29358 I godot   : XR Editor: Blueprint graph shown, 25 node(s), built in 656.3 ms.
+23:02:58.282 29322 29358 I godot   : XR Editor: graph lab: view of scene [P: (-0.6, 0.7, -0.9), S: (1.2, 0.411445, 0.6)] and graph [P: (-1.408974, 0.855125, -2.008032), S: (1.961484, 0.974228, 1.896438)] from 2.20 m, tangents 0.80 x 0.89.
+23:02:58.282 29322 29358 I godot   : XR Editor: graph lab: stopped 0 viewport(s), 0 branch(es), 0 script(s), 0 physics script(s).
+23:03:03.059 29322 29358 I godot   : XR Editor: 71 fps, 2 frame(s) late, slowest 133.3 ms, process 19.2 ms mean 2514.3 ms longest, 223 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:03.059 29322 29358 I godot   : XR Editor: pipelines compiled: 16 for drawing, 16 specialized in the background, 56 for surfaces, 0 for meshes, 0 for 2D.
+23:03:04.870 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.26 ms per frame, of them facing the head 0.24 ms; ray routing 0.59 ms; manipulator 0.35 ms.
+23:03:04.870 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 4.49 ms, GPU 12.63 ms, process 20.89 ms, 223 draw calls.
+23:03:08.059 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 10.7 ms mean 11.1 ms longest, 223 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:09.881 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.45 ms per frame, of them facing the head 0.28 ms; ray routing 0.64 ms; manipulator 0.33 ms.
+23:03:09.882 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 1.24 ms, GPU 12.03 ms, process 10.88 ms, 223 draw calls.
+23:03:13.057 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 11.1 ms mean 11.7 ms longest, 223 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:14.894 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.43 ms per frame, of them facing the head 0.28 ms; ray routing 0.64 ms; manipulator 0.32 ms.
+23:03:14.894 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 1.23 ms, GPU 12.02 ms, process 10.97 ms, 223 draw calls.
+23:03:18.055 29322 29358 I godot   : XR Editor: 71 fps, 0 frame(s) late, slowest 14.3 ms, process 10.7 ms mean 10.8 ms longest, 223 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:19.864 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.43 ms per frame, of them facing the head 0.28 ms; ray routing 0.63 ms; manipulator 0.32 ms.
+23:03:19.864 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 1.23 ms, GPU 12.01 ms, process 10.70 ms, 223 draw calls.
+23:03:19.864 29322 29358 I godot   : XR Editor: graph lab: open_big2
+23:03:20.509 29322 29358 I godot   : XR Editor: graph lab: rebuilt 50 block(s) in 643.6 ms.
+23:03:20.518 29322 29358 I godot   : XR Editor: graph lab: view of scene [P: (-0.6, 0.7, -0.9), S: (1.2, 0.411445, 0.6)] and graph [P: (-1.408974, 0.855125, -2.008032), S: (1.959525, 0.974228, 1.896721)] from 2.20 m, tangents 0.80 x 0.89.
+23:03:20.518 29322 29358 I godot   : XR Editor: graph lab: stopped 0 viewport(s), 0 branch(es), 0 script(s), 0 physics script(s).
+23:03:23.860 29322 29358 I godot   : XR Editor: 71 fps, 2 frame(s) late, slowest 129.1 ms, process 59.1 ms mean 930.1 ms longest, 367 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:25.669 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.53 ms per frame, of them facing the head 0.41 ms; ray routing 0.87 ms; manipulator 0.38 ms.
+23:03:25.669 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 1.68 ms, GPU 12.32 ms, process 59.66 ms, 367 draw calls.
+23:03:28.857 29322 29358 I godot   : XR Editor: 71 fps, 0 frame(s) late, slowest 14.3 ms, process 12.2 ms mean 12.3 ms longest, 367 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:30.681 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.56 ms per frame, of them facing the head 0.43 ms; ray routing 0.89 ms; manipulator 0.36 ms.
+23:03:30.681 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 1.58 ms, GPU 12.34 ms, process 12.20 ms, 367 draw calls.
+23:03:33.855 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 12.4 ms mean 12.6 ms longest, 367 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:35.693 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.56 ms per frame, of them facing the head 0.42 ms; ray routing 1.23 ms; manipulator 0.37 ms.
+23:03:35.693 29322 29358 I godot   : XR Editor: graph lab: frames 71 fps, VR view render CPU 1.60 ms, GPU 12.40 ms, process 12.64 ms, 367 draw calls.
+23:03:38.853 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 12.7 ms mean 12.9 ms longest, 367 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:40.662 29322 29358 I godot   : XR Editor: graph lab: graph scripts 1.57 ms per frame, of them facing the head 0.42 ms; ray routing 1.27 ms; manipulator 0.37 ms.
+23:03:40.663 29322 29358 I godot   : XR Editor: graph lab: frames 71 fps, VR view render CPU 1.59 ms, GPU 12.33 ms, process 12.59 ms, 367 draw calls.
+23:03:40.663 29322 29358 I godot   : XR Editor: graph lab: open_graph100
+23:03:40.669 29322 29358 I godot   : XR Editor: graph lab: graph of 100 block(s), 112 wire(s).
+23:03:41.971 29322 29358 I godot   : XR Editor: graph lab: rebuilt 100 block(s) in 1301.6 ms.
+23:03:41.987 29322 29358 I godot   : XR Editor: graph lab: view of scene [P: (-0.6, 0.7, -0.9), S: (1.2, 0.411445, 0.6)] and graph [P: (-1.408974, 0.855125, -2.008032), S: (1.963118, 0.974228, 1.896721)] from 2.20 m, tangents 0.80 x 0.89.
+23:03:41.987 29322 29358 I godot   : XR Editor: graph lab: stopped 0 viewport(s), 0 branch(es), 0 script(s), 0 physics script(s).
+23:03:45.578 29322 29358 I godot   : XR Editor: 64 fps, 2 frame(s) late, slowest 143.4 ms, process 190.9 ms mean 1858.2 ms longest, 655 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:47.382 29322 29358 I godot   : XR Editor: graph lab: graph scripts 2.04 ms per frame, of them facing the head 0.76 ms; ray routing 2.19 ms; manipulator 0.52 ms.
+23:03:47.382 29322 29358 I godot   : XR Editor: graph lab: frames 64 fps, VR view render CPU 2.53 ms, GPU 14.95 ms, process 200.30 ms, 655 draw calls.
+23:03:50.573 29322 29358 I godot   : XR Editor: 64 fps, 0 frame(s) late, slowest 16.7 ms, process 16.3 ms mean 16.5 ms longest, 655 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:52.385 29322 29358 I godot   : XR Editor: graph lab: graph scripts 2.09 ms per frame, of them facing the head 0.77 ms; ray routing 2.24 ms; manipulator 0.35 ms.
+23:03:52.386 29322 29358 I godot   : XR Editor: graph lab: frames 64 fps, VR view render CPU 2.31 ms, GPU 14.83 ms, process 16.30 ms, 655 draw calls.
+23:03:55.572 29322 29358 I godot   : XR Editor: 64 fps, 0 frame(s) late, slowest 16.7 ms, process 16.3 ms mean 16.6 ms longest, 655 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:03:57.391 29322 29358 I godot   : XR Editor: graph lab: graph scripts 2.08 ms per frame, of them facing the head 0.77 ms; ray routing 2.24 ms; manipulator 0.34 ms.
+23:03:57.392 29322 29358 I godot   : XR Editor: graph lab: frames 64 fps, VR view render CPU 2.32 ms, GPU 14.81 ms, process 16.25 ms, 655 draw calls.
+23:04:00.570 29322 29358 I godot   : XR Editor: 65 fps, 0 frame(s) late, slowest 16.7 ms, process 16.3 ms mean 16.5 ms longest, 655 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:04:02.381 29322 29358 I godot   : XR Editor: graph lab: graph scripts 2.07 ms per frame, of them facing the head 0.77 ms; ray routing 2.21 ms; manipulator 0.34 ms.
+23:04:02.381 29322 29358 I godot   : XR Editor: graph lab: frames 64 fps, VR view render CPU 2.29 ms, GPU 14.80 ms, process 16.37 ms, 655 draw calls.
+23:04:02.382 29322 29358 I godot   : XR Editor: graph lab: closed
+23:04:02.382 29322 29358 I godot   : XR Editor: Blueprint graph closed.
+23:04:02.418 29322 29358 I godot   : XR Editor: graph lab: view of scene [P: (-0.6, 0.7, -0.9), S: (1.2, 0.411445, 0.6)] and graph [P: (0.0, 0.0, 0.0), S: (0.0, 0.0, 0.0)] from 1.20 m, tangents 0.80 x 0.89.
+23:04:02.418 29322 29358 I godot   : XR Editor: graph lab: stopped 0 viewport(s), 0 branch(es), 0 script(s), 0 physics script(s).
+23:04:05.574 29322 29358 I godot   : XR Editor: 72 fps, 4 frame(s) late, slowest 91.3 ms, process 29.1 ms mean 91.3 ms longest, 27 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:04:05.574 29322 29358 I godot   : XR Editor: pipelines compiled: 1 for drawing, 1 specialized in the background, 0 for surfaces, 0 for meshes, 0 for 2D.
+23:04:07.397 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.41 ms per frame, of them facing the head 0.00 ms; ray routing 0.03 ms; manipulator 0.37 ms.
+23:04:07.398 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.43 ms, GPU 10.00 ms, process 25.67 ms, 27 draw calls.
+23:04:10.573 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 6.8 ms mean 9.4 ms longest, 27 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:04:12.410 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.46 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.40 ms.
+23:04:12.410 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.42 ms, GPU 12.44 ms, process 5.73 ms, 27 draw calls.
+23:04:15.585 29322 29358 I godot   : XR Editor: 71 fps, 0 frame(s) late, slowest 14.3 ms, process 5.7 ms mean 5.9 ms longest, 27 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:04:17.422 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.46 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.39 ms.
+23:04:17.422 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.41 ms, GPU 12.40 ms, process 5.81 ms, 27 draw calls.
+23:04:20.583 29322 29358 I godot   : XR Editor: 72 fps, 0 frame(s) late, slowest 14.3 ms, process 5.8 ms mean 6.0 ms longest, 27 draw calls, session FOCUSED, display 72.0 Hz, editor window focused true, controller trackers [&"left_hand", &"right_hand"], low-processor mode false.
+23:04:22.392 29322 29358 I godot   : XR Editor: graph lab: graph scripts 0.46 ms per frame, of them facing the head 0.00 ms; ray routing 0.04 ms; manipulator 0.39 ms.
+23:04:22.393 29322 29358 I godot   : XR Editor: graph lab: frames 72 fps, VR view render CPU 0.41 ms, GPU 12.41 ms, process 5.83 ms, 27 draw calls.
+23:04:22.393 29322 29358 I godot   : XR Editor: graph lab: done.
+quest: the graph lab is done; log closed
+quest: unattended: the editor in the headset is closed
+quest: proximity sensor and Guardian on again

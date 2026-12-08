@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_move(doc)
 	_test_variants(doc)
 	_test_gestures(doc)
+	_test_held_wires(doc)
 	_test_bends(doc)
 	_test_buttons(doc)
 	_test_turn_grid(doc)
@@ -245,6 +246,7 @@ func _test_connectors() -> void:
 	_canvas.intersect_ray(_canvas.to_global(middle + die.node.basis.z * 0.3), -die.node.basis.z, 0.6)
 	_check(_canvas.get_hit_id() == id and _canvas.get_hit_socket_kind() == XREBlueprintCanvas.TOKEN, "a ray on the tag takes its value")
 	_test_tag_merge(die, a)
+	_test_tag_graph(die, doc)
 	_test_tag_hit()
 	# An end with more connectors than it holds grows.
 	var many: Array = []
@@ -348,6 +350,73 @@ func _test_tag_merge(card: XREBlueprintCanvas.Card, valued: XREBlueprintRiser.Pi
 	_check(stale == 1 and fresh, "a value changed while held merges its tag again: %d stale" % stale)
 	_canvas.call("_settle")
 	_check(card.merge.get_tag_merges().is_empty() and card.merge.get_board_text_mesh() != null, "the hold over, the card takes its tags back")
+
+
+## Tag drawing Per graph (stage 7): the tags of every settled node are the graph's meshes, none of a node's own;
+## a held node draws its own till the hold is over; one moved once is taken in where it stands, one that keeps
+## moving draws its own till it stands [constant XREBlueprintCanvas.LOOSE_FRAMES] frames. Per node again, as before.
+func _test_tag_graph(card: XREBlueprintCanvas.Card, doc: XREBlueprintDocument) -> void:
+	var s := XREFeatureSettings
+	_check(s.get_values(s.TAG_DRAWING) == [s.PER_NODE, s.PER_GRAPH] and s.get_default(s.TAG_DRAWING) == s.PER_NODE, "Tag drawing: Per node, the default, or Per graph")
+	_check(_canvas.set_tag_drawing(s.PER_GRAPH) and not _canvas.set_tag_drawing(s.PER_GRAPH), "Per graph is set once")
+	var tags := _canvas.get("_tag_merge") as XRERiserTagMerge
+	var taken := 0
+	var own := 0
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.riser == null: continue
+		if tags.holds(other.id) and other.merge.boards_out: taken += 1
+		if other.merge.get_board_text_mesh() != null: own += 1
+	var text := tags.get_text_mesh()
+	_check(taken >= 2 and own == 0 and tags.mesh_count() >= 2 and text != null and (text.mesh as ArrayMesh).custom_aabb.has_volume() and text.get_parent() == _canvas,
+			"Per graph: %d nodes' tags are the graph's %d meshes, no node draws its own: %d" % [taken, tags.mesh_count(), own])
+	var merges := tags.merges
+	_canvas.call("_flush_tags")
+	_check(tags.merges == merges, "nothing changed, the graph's tags are not merged again")
+	# Held: its own tags, each by itself; the hold over, the graph's again.
+	_canvas.call("_loosen", card)
+	_check(not tags.holds(card.id) and not card.merge.boards_out and card.merge.get_tag_merges().size() >= 2, "a held node draws its own tags")
+	_canvas.call("_settle")
+	_check(tags.holds(card.id) and card.merge.boards_out and card.merge.get_board_text_mesh() == null and tags.place_of(card.id).is_equal_approx(card.node.transform),
+			"the hold over, its tags are the graph's again, where it stands")
+	# Moved once (an undo, inspect): taken in where it stands; moved again within a few frames: its own tags.
+	var start := card.node.transform
+	card.tags_stirred = -100
+	card.node.position += Vector3(0.05, 0, 0)
+	var retaken := _canvas.tags_retaken
+	_canvas.call("_flush_tags")
+	_check(_canvas.tags_retaken == retaken + 1 and tags.holds(card.id) and tags.place_of(card.id).is_equal_approx(card.node.transform) and not tags.dirty,
+			"moved once, its tags are taken in where it stands")
+	card.node.position += Vector3(0.05, 0, 0)
+	var evicted := _canvas.tags_evicted
+	_canvas.call("_flush_tags")
+	_check(_canvas.tags_evicted == evicted + 1 and card.tags_moving and not tags.holds(card.id) and card.merge.get_board_text_mesh() != null,
+			"moved again at once, it draws its own tags")
+	card.tags_stirred = -100
+	_canvas.call("_flush_tags")
+	_check(not card.tags_moving and tags.holds(card.id) and tags.place_of(card.id).is_equal_approx(card.node.transform) and card.merge.get_board_text_mesh() == null,
+			"standing still, it is the graph's again")
+	card.node.transform = start
+	card.tags_stirred = -100
+	_canvas.call("_flush_tags")
+	# Graph detail's farthest level hides the node and so its tags in the graph's meshes.
+	var labels := (tags.get("_labels") as Array).size()
+	_canvas.call("_set_level", card, 3)
+	_canvas.call("_flush_tags")
+	var far := (tags.get("_labels") as Array).size()
+	_canvas.call("_set_level", card, 0)
+	_canvas.call("_flush_tags")
+	_check(far < labels and (tags.get("_labels") as Array).size() == labels, "a node at the farthest level hides its tags: %d of %d labels, then all again" % [far, labels])
+	# A rebuild takes every node's tags in anew.
+	_canvas.rebuild(doc.graph)
+	var after := 0
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.riser != null and tags.holds(other.id): after += 1
+	_check(after == taken, "rebuilt, the graph takes the same nodes' tags: %d of %d" % [after, taken])
+	_check(_canvas.set_tag_drawing(s.PER_NODE), "Per node again")
+	own = 0
+	for other: XREBlueprintCanvas.Card in _cards():
+		if other.merge != null and other.merge.get_board_text_mesh() != null: own += 1
+	_check(own == taken and tags.mesh_count() == 0, "Per node: each node draws its own tags again, the graph's meshes none: %d, %d" % [own, tags.mesh_count()])
 
 
 ## An execution's input is a dark socket with a white ring, its output a metal base with a white pin under it;
@@ -914,6 +983,50 @@ func _test_variants(doc: XREBlueprintDocument) -> void:
 
 ## The gestures of item 6 as the canvas does them: pin and free a pin, snap to a column, turn a column,
 ## turn a node in the hands (Node turn), turn free pins to a wire, a value's block under the ray.
+## A drag, a group's move and a column's turn lay again only the wires of the nodes they moved and their
+## neighbours (stage 7): every wire then stands as a full [method XREBlueprintCanvas.update_wires] lays it.
+func _test_held_wires(doc: XREBlueprintDocument) -> void:
+	_canvas.rebuild(doc.graph)
+	var held: XREBlueprintCanvas.Card = null
+	var most := -1
+	var wires := _canvas.get("_riser_wires") as Dictionary
+	for card: XREBlueprintCanvas.Card in _cards():
+		var count := (wires.get(card.id, []) as Array).size()
+		if card.riser != null and count > most:
+			held = card
+			most = count
+	var ids: Array[int] = [held.id]
+	var starts: Array[Vector3] = [held.node.position]
+	var yaws: Array[float] = [held.yaw]
+	for gesture: String in ["drag", "group", "column"]:
+		match gesture:
+			"drag": _canvas.preview_move(held.id, held.node.position + Vector3(0.12, 0.05, -0.08))
+			"group": _canvas.preview_group(ids, starts, Vector3(-0.1, 0, 0.06))
+			"column": _canvas.preview_column(ids, starts, yaws, starts[0] + Vector3(0.2, 0, 0), 0.7)
+		var laid := _wire_points()
+		_canvas.update_wires()
+		var full := _wire_points()
+		var same := laid.size() == full.size()
+		for index: int in mini(laid.size(), full.size()):
+			if laid[index].size() != full[index].size(): same = false
+			for point: int in mini(laid[index].size(), full[index].size()):
+				if not laid[index][point].is_equal_approx(full[index][point]): same = false
+		_check(same and laid.size() > 0, "%s: the wires laid again stand as all laid anew: %d wires" % [gesture, laid.size()])
+	_canvas.call("_settle")
+	_canvas.rebuild(doc.graph)
+
+
+## Every wire's points, in the order of the canvas's wires.
+func _wire_points() -> Array[PackedVector3Array]:
+	var points: Array[PackedVector3Array] = []
+	for wire: XREBlueprintCanvas.Wire in _canvas.get("_wires") as Array:
+		var line := PackedVector3Array()
+		if wire.mesh != null:
+			for index: int in wire.mesh.get_point_count(): line.append(wire.mesh.get_point(index))
+		points.append(line)
+	return points
+
+
 func _test_gestures(doc: XREBlueprintDocument) -> void:
 	_canvas.rebuild(doc.graph)
 	var set_card := set_card_of(doc)

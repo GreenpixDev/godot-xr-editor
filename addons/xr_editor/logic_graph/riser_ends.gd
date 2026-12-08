@@ -6,7 +6,7 @@ extends RefCounted
 ## stretched (D-189), a rectangle, inputs on the top one and outputs on the bottom one. A pinned connector stays; a wired free one pulls towards the far
 ## ends of its wires, nearer the rim the more aside they are; the others stand in free places; none nearer
 ## than [constant MIN_APART]. A place is (x, z) in the node's axes from the end's middle, in meters.
-## Pure: no nodes, no allocation beyond the result.
+## Pure: no nodes; [method lay_into] allocates nothing once its buffers have grown (invariant 4).
 
 ## The least distance between two connectors' middles, the spacing of the free places, the room a
 ## connector keeps from the prism's side (proposals of the mockup).
@@ -28,6 +28,10 @@ const _EPSILON := 1e-6
 ## The free places in the order they are taken, in steps of the spacing: corners, edges, the middle.
 const _SLOTS: Array[Vector2] = [Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, -1), Vector2(0, 1), Vector2(0, -1),
 		Vector2(-1, 0), Vector2(1, 0), Vector2(0, 0)]
+
+## Buffers of [method lay_into], grown to the most connectors an end has had: which stay, which have a place.
+static var _stays := PackedByteArray()
+static var _placed := PackedByteArray()
 
 
 ## How far from the middle, along x and along z, a connector may stand on the end of a prism [param width] wide.
@@ -54,18 +58,27 @@ static func capacity(width: float) -> int:
 ## With [param fixed] (Belt ports Fixed) nothing pulls and nothing is pinned. [param lim] is how far the
 ## places reach along x and along z.
 static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: PackedByteArray, spots: PackedVector2Array, lim: Vector2, fixed: bool = false) -> PackedVector2Array:
-	var count := wanted.size()
 	var places := PackedVector2Array()
-	places.resize(count)
-	var stays: Array[bool] = []
-	stays.resize(count)
-	var placed: Array[bool] = []
-	placed.resize(count)
+	places.resize(wanted.size())
+	lay_into(places, wanted, exec, pinned, spots, wanted.size(), lim, fixed)
+	return places
+
+
+## As [method lay], for the first [param count] connectors of the arrays, into the first [param count] of
+## [param places], which holds that many: packed arrays are shared, so a caller's own buffers serve a layout of
+## every frame without allocating.
+static func lay_into(places: PackedVector2Array, wanted: PackedVector2Array, exec: PackedByteArray, pinned: PackedByteArray, spots: PackedVector2Array,
+		count: int, lim: Vector2, fixed: bool = false) -> void:
+	if _stays.size() < count:
+		_stays.resize(count)
+		_placed.resize(count)
 	for index: int in count:
-		stays[index] = not fixed and index < pinned.size() and pinned[index] != 0
-		if stays[index]:
+		places[index] = Vector2.ZERO
+		_placed[index] = 0
+		_stays[index] = 1 if not fixed and index < pinned.size() and pinned[index] != 0 else 0
+		if _stays[index] != 0:
 			places[index] = spots[index].clamp(-lim, lim)
-			placed[index] = true
+			_placed[index] = 1
 			continue
 		if fixed or wanted[index] == FREE: continue
 		var toward := wanted[index]
@@ -73,15 +86,15 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 		if toward.length() < MIDDLE_PULL:
 			if is_exec:
 				places[index] = Vector2.ZERO
-				placed[index] = true
+				_placed[index] = 1
 			continue
 		# Out along its direction to the rim of the end, as far as the wire's end is aside.
 		var rim := minf(lim.x / maxf(absf(toward.x), _EPSILON), lim.y / maxf(absf(toward.y), _EPSILON))
 		places[index] = toward * (rim * minf(1.0, toward.length() / FULL_PULL))
-		placed[index] = true
+		_placed[index] = 1
 	var spacing := lim.min(Vector2(SPREAD, SPREAD))
 	for index: int in count:
-		if placed[index]: continue
+		if _placed[index] != 0: continue
 		# One alone, and the execution, take the middle.
 		var middle_first := count == 1 or index < exec.size() and exec[index] != 0
 		var best := Vector2.ZERO
@@ -90,7 +103,7 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 			var slot := Vector2.ZERO if step < 0 else _SLOTS[step] * spacing
 			var room := 9.0
 			for other: int in count:
-				if placed[other]: room = minf(room, places[other].distance_to(slot))
+				if _placed[other] != 0: room = minf(room, places[other].distance_to(slot))
 			if room >= MIN_APART - _EPSILON:
 				best = slot
 				break
@@ -98,17 +111,17 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 				best = slot
 				best_room = room
 		places[index] = best
-		placed[index] = true
+		_placed[index] = 1
 	for _sweep: int in SWEEPS:
 		var moved := false
 		for first: int in count:
 			for second: int in range(first + 1, count):
 				var apart := places[second] - places[first]
 				var gap := apart.length()
-				if gap >= MIN_APART - _EPSILON or stays[first] and stays[second]: continue
+				if gap >= MIN_APART - _EPSILON or _stays[first] != 0 and _stays[second] != 0: continue
 				var along := apart / gap if gap >= 1e-5 else Vector2.RIGHT
 				var need := MIN_APART - gap
-				_part(places, stays, first, second, along * need, lim)
+				_part(places, first, second, along * need, lim)
 				# One of two free ones held by the rim of the end still leaves half the way to the other, which goes
 				# inward sweep by sweep, as in the mockup. Where the rim takes it all (the one to move is the one it
 				# holds: wires to one neighbour pull two to one place by a pinned one, or a crowd) they would stay on
@@ -116,34 +129,36 @@ static func lay(wanted: PackedVector2Array, exec: PackedByteArray, pinned: Packe
 				if places[first].distance_to(places[second]) < gap + need * 0.25:
 					var side := along.orthogonal()
 					if side.dot(places[first] + places[second]) > 0.0: side = -side
-					_part(places, stays, first, second, side * need, lim)
+					_part(places, first, second, side * need, lim)
 				moved = true
 		if not moved: break
 	# Whatever the sweeps could not part goes to the nearest place with room.
 	for index: int in count:
-		if not stays[index] and _room(places, stays, index, places[index]) < MIN_APART - 0.001: places[index] = _nearest_room(places, stays, index, lim)
-	return places
+		if _stays[index] == 0 and _room(places, count, index, places[index]) < MIN_APART - 0.001: places[index] = _nearest_room(places, count, index, lim)
 
 
 ## Moves connectors [param first] and [param second] apart by [param by], from the first to the second; one
 ## that stays leaves it all to the other.
-static func _part(places: PackedVector2Array, stays: Array[bool], first: int, second: int, by: Vector2, lim: Vector2) -> void:
-	var share := 0.0 if stays[first] else 1.0 if stays[second] else 0.5
-	if not stays[first]: places[first] = (places[first] - by * share).clamp(-lim, lim)
-	if not stays[second]: places[second] = (places[second] + by * (1.0 - share)).clamp(-lim, lim)
+static func _part(places: PackedVector2Array, first: int, second: int, by: Vector2, lim: Vector2) -> void:
+	var first_stays := _stays[first] != 0
+	var second_stays := _stays[second] != 0
+	var share := 0.0 if first_stays else 1.0 if second_stays else 0.5
+	if not first_stays: places[first] = (places[first] - by * share).clamp(-lim, lim)
+	if not second_stays: places[second] = (places[second] + by * (1.0 - share)).clamp(-lim, lim)
 
 
-## How near the nearest other connector is to [param at]: of those before [param index] and those that stay.
-static func _room(places: PackedVector2Array, stays: Array[bool], index: int, at: Vector2) -> float:
+## How near the nearest other of the [param count] connectors is to [param at]: of those before [param index]
+## and those that stay.
+static func _room(places: PackedVector2Array, count: int, index: int, at: Vector2) -> float:
 	var room := 9.0
-	for other: int in places.size():
-		if other != index and (other < index or stays[other]): room = minf(room, places[other].distance_to(at))
+	for other: int in count:
+		if other != index and (other < index or _stays[other] != 0): room = minf(room, places[other].distance_to(at))
 	return room
 
 
 ## The place of a grid over the end nearest to where connector [param index] is that has room, else the
 ## roomiest one.
-static func _nearest_room(places: PackedVector2Array, stays: Array[bool], index: int, lim: Vector2) -> Vector2:
+static func _nearest_room(places: PackedVector2Array, count: int, index: int, lim: Vector2) -> Vector2:
 	var best := places[index]
 	var near := INF
 	var roomiest := places[index]
@@ -151,7 +166,7 @@ static func _nearest_room(places: PackedVector2Array, stays: Array[bool], index:
 	for row: int in GRID + 1:
 		for column: int in GRID + 1:
 			var at := Vector2(column, row) / float(GRID) * 2.0 * lim - lim
-			var room := _room(places, stays, index, at)
+			var room := _room(places, count, index, at)
 			if room > most:
 				most = room
 				roomiest = at

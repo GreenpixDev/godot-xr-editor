@@ -76,6 +76,11 @@ const GRAPH_DRAWING := &"graph_drawing"
 const MERGED := &"merged"
 const CARD_MERGED := &"card_merged"
 const PER_NODE := &"per_node"
+## How Riser's connector tags are drawn (stage 7 of docs/graph_3d_riser.md, the author's decision of 2026-12-04):
+## Per node, each node's plates and text as meshes of its own, as before; Per graph, every settled node's as one
+## mesh of plates of each look and one of text for the whole graph.
+const TAG_DRAWING := &"tag_drawing"
+const PER_GRAPH := &"per_graph"
 ## Whether the logic graph's cards lose detail with their distance from the head (D-172, mockup «Детали графа по
 ## расстоянию»): Full, every card whole, as before; By distance, without small text and ports, then a plate with a
 ## large title, then a block of colour in one mesh. Detail distance scales the distances: Normal, Near, Far.
@@ -1118,6 +1123,14 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [PER_NODE, MERGED, CARD_MERGED],
 		"labels": ["Per node", "Ports merged", "Card merged"],
 		"hint": "Per node: each part of a card is drawn on its own, as before. Ports merged: a card's ports are drawn as one mesh, drawn again when one changes. Card merged: all its flat parts, its face too, as one mesh of each look; fewest draw calls. They look the same.",
+	},
+	TAG_DRAWING: {
+		"category": Category.GRAPHICS,
+		"requires": {GRAPH_SPACE: [RISER], RISER_PORTS: [CONNECTORS]},
+		"title": "Tag drawing",
+		"values": [PER_NODE, PER_GRAPH],
+		"labels": ["Per node", "Per graph"],
+		"hint": "With Riser connectors. Per node: each node's name tags are drawn with it, as before. Per graph: the tags of all nodes standing still are one mesh for the whole graph; fewer draw calls. Where tags of two nodes overlap half see-through, which shows through may differ.",
 	},
 	GRAPH_DETAIL: {
 		"category": Category.GRAPHICS,

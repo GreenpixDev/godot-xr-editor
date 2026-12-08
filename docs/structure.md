@@ -36,7 +36,7 @@ addons/xr_editor/logic_graph/ пространственные карточки 
                            параметры в графе (D-052): фишки (XREBlueprintTokens, XREBlueprintTokenTray, XREBlueprintValuePanel), лепестки членов (XREBlueprintPetals), ящики переменных в графе (XREBlueprintBoxes, D-078); окно Vector с 3D-стрелками (XREBlueprintVectorTab, XREBlueprintVectorPanel, D-061);
                            окно Color — 2D-пикер или глобус цветов (XREBlueprintColorTab, XREBlueprintColorPanel, D-064), пипетка — цвет материала (XREBlueprintColorSampler);
                            ярлык объекта с пунктиром к нему: Blueprint в сцене, «+», корзина и × в графе (XREBlueprintBadge, D-085);
-                           стояк (D-176…D-188): узлы (XREBlueprintRiser), раскладка и пояса (riser_layout.gd, riser_belts.gd), разъёмы и бирки (XRERiserEnds, XRERiserConnectors, blueprint_riser_tags.gd),
+                           стояк (D-176…D-188): узлы (XREBlueprintRiser), раскладка и пояса (riser_layout.gd, riser_belts.gd), разъёмы и бирки (XRERiserEnds, XRERiserConnectors, blueprint_riser_tags.gd), бирки графа одним мешем (XRERiserTagMerge, D-195),
                            имена по граням (XRERiserNames) и плашка с полным именем (XRERiserTip)
                            и её модель в руке вместо контроллера (XREBlueprintPipette, D-065);
                            прозрачность того, что заслоняет ввод (XREBlueprintFade, D-066);

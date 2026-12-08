@@ -1247,6 +1247,11 @@ func _run() -> void:
 		get_tree().quit(1)
 		return
 	DirAccess.make_dir_recursive_absolute(FOLDER)
+	# XRE_SHOT_FEATURES=key=value,key=value: settings for this run only, not saved (as the graph lab's, D-164).
+	for pair: String in OS.get_environment("XRE_SHOT_FEATURES").split(",", false):
+		var parts := pair.split("=")
+		if parts.size() != 2 or not _document.features.set_value(StringName(parts[0].strip_edges()), StringName(parts[1].strip_edges()), false):
+			printerr("shot_blueprint_vr: XRE_SHOT_FEATURES: %s not set" % pair)
 	for key: StringName in XREFeatureSettings.DEFINITIONS:
 		print("shot_blueprint_vr: setting %s = %s" % [key, _document.features.get_value(key)])
 	_right = XRControllerTracker.new()

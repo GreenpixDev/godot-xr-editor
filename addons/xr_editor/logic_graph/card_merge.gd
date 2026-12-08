@@ -55,6 +55,10 @@ var _board_seen := PackedFloat32Array()
 var _board_pivots := PackedVector3Array()
 ## A held node's tags (D-186), each merged by itself while its pins draw alone: a label of its own can't turn.
 var _tags: Dictionary[Node3D, XRECardMerge] = {}
+## Tag drawing Per graph: the plates and text on boards are gathered as always but merged by the graph's
+## [XRERiserTagMerge], not into meshes of this card.
+var boards_out := false
+var _board_sorting := -INF
 
 
 func _init(node: Node3D) -> void:
@@ -174,7 +178,7 @@ func merge() -> void:
 	for key: Array in _lists:
 		var list: Array = _lists[key]
 		var count := (list[0] as Array).size()
-		if count == 0:
+		if count == 0 or boards_out and key[0] == &"board":
 			if _meshes.has(key): (_meshes[key] as MeshInstance3D).visible = false
 			continue
 		var mesh: MeshInstance3D = _meshes.get(key)
@@ -235,8 +239,9 @@ func _merge_text() -> void:
 	if not _text_labels.is_empty():
 		if _text_merger == null: _text_merger = XRETextMerger.new()
 		_text_merger.merge(_text.mesh as ArrayMesh, _text_labels, _text_places, _text_seen, _text_labels.size())
-	_board_text = _text_mesh_for(_board_text, "MergedBoardText", _board_labels.size(), board_sorting)
-	if not _board_labels.is_empty():
+	_board_sorting = board_sorting
+	_board_text = _text_mesh_for(_board_text, "MergedBoardText", 0 if boards_out else _board_labels.size(), board_sorting)
+	if not _board_labels.is_empty() and not boards_out:
 		if _board_merger == null:
 			_board_merger = XRETextMerger.new()
 			_board_merger.set_board_shaders(XRERiserTags.text_shader(false), XRERiserTags.text_shader(true))
@@ -276,6 +281,35 @@ func get_board_text_mesh() -> MeshInstance3D:
 ## The merges of the tags' boards each by itself, for the tests.
 func get_tag_merges() -> Array[XRECardMerge]:
 	return _tags.values()
+
+
+## What the last [method merge] gathered of the plates on boards, by look ([code][&"board", priority, top][/code]):
+## [code][meshes, places on the board, colours, sorting offsets, boards' middles][/code], in the card's space.
+## The card's own lists, for [XRERiserTagMerge] to read, not change.
+func get_board_lists() -> Dictionary:
+	return _lists
+
+
+## The labels on boards the last merge gathered, their places on their boards, the boards' middles (the card's
+## space), how much each is seen, and the frontmost one's sorting offset: for [XRERiserTagMerge].
+func get_board_labels() -> Array:
+	return _board_labels
+
+
+func get_board_label_places() -> Array:
+	return _board_places
+
+
+func get_board_label_pivots() -> PackedVector3Array:
+	return _board_pivots
+
+
+func get_board_label_seen() -> PackedFloat32Array:
+	return _board_seen
+
+
+func get_board_label_sorting() -> float:
+	return _board_sorting
 
 
 ## Gives every part back its own drawing and frees the merged meshes.
