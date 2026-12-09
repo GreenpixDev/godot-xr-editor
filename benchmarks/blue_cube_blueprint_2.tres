@@ -52,9 +52,9 @@ nodes = Array[Dictionary]([{
 "vr_rotation": Vector3(0, -1.0471976, 0),
 "vr_spaces": {
 "riser": {
-"position": Vector3(-1.4976125, -0.1258384, 0.41790643),
-"stretch": 0.026000000000000002,
-"tilt": Quaternion(0.08051438, 0.022051997, 0.6949217, 0.7142234),
+"position": Vector3(-1.5073192, -0.12777424, 0.42861214),
+"stretch": 0.026,
+"tilt": Quaternion(0.07199669, 0.02057749, 0.7242071, 0.68550503),
 "widen": Vector2(0.022, 0.02)
 }
 }
@@ -113,8 +113,8 @@ nodes = Array[Dictionary]([{
 "vr_rotation": Vector3(0, -1.0471976, 0),
 "vr_spaces": {
 "riser": {
-"position": Vector3(-1.1456301, -0.06964934, 0.39239785),
-"tilt": Quaternion(-0.034733962, 0.045205675, 0.7235034, 0.6879628)
+"position": Vector3(-1.143436, -0.06907511, 0.37730423),
+"tilt": Quaternion(-0.030601487, 0.027013313, 0.725292, 0.68723017)
 }
 }
 }, {
@@ -311,7 +311,8 @@ nodes = Array[Dictionary]([{
 "vr_spaces": {
 "riser": {
 "position": Vector3(-1.4481764, 0.24303055, -0.4285183),
-"tilt": Quaternion(0.2335425, -0.5313729, 0.8086055, 0.09621795)
+"tilt": Quaternion(0.2335425, -0.5313729, 0.80860555, 0.096217945),
+"yaw": -0.012134871472567033
 }
 }
 }, {
@@ -462,8 +463,8 @@ nodes = Array[Dictionary]([{
 "vr_rotation": Vector3(0, -1.0471976, 0),
 "vr_spaces": {
 "riser": {
-"position": Vector3(-1.1420524, -0.13292241, 0.5591825),
-"tilt": Quaternion(0.016115269, 0.015573428, 0.7157172, 0.69803053)
+"position": Vector3(-1.1457517, -0.13260627, 0.55381733),
+"tilt": Quaternion(0.013231987, -0.006525079, 0.7174153, 0.6964896)
 }
 }
 }, {
@@ -595,7 +596,7 @@ nodes = Array[Dictionary]([{
 "riser": {
 "position": Vector3(-0.75739974, -0.18470001, -0.24211752),
 "tilt": Quaternion(0.58806807, -0.081696995, 0.0833231, 0.8003492),
-"yaw": -0.061583632908997155
+"yaw": -0.06158363290899715
 }
 }
 }, {
@@ -714,11 +715,6 @@ nodes = Array[Dictionary]([{
 }
 }])
 edges = Array[Dictionary]([{
-"from": 4,
-"from_port": 0,
-"to": 3,
-"to_port": 0
-}, {
 "from": 3,
 "from_port": 0,
 "to": 5,
@@ -752,11 +748,6 @@ edges = Array[Dictionary]([{
 "from": 14,
 "from_port": 0,
 "to": 13,
-"to_port": 0
-}, {
-"from": 15,
-"from_port": 0,
-"to": 14,
 "to_port": 0
 }, {
 "from": 2,
@@ -854,6 +845,16 @@ edges = Array[Dictionary]([{
 "to": 25,
 "to_port": 0,
 "vr_bends": PackedVector3Array(-888.2076, -1296.0148, 1.9947547)
+}, {
+"from": 4,
+"from_port": 0,
+"to": 3,
+"to_port": 0
+}, {
+"from": 15,
+"from_port": 0,
+"to": 14,
+"to_port": 0
 }])
 variables = Array[Dictionary]([{
 "name": "start",
