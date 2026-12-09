@@ -31,7 +31,7 @@ godot --headless --xr-mode off --lsp-port 6097 --path . --editor --quit-after 80
 godot --path . --xr-mode off -s res://scripts/test_blueprint_render.gd  # GPU-тест пикселей: с окном, не headless; check.sh его только разбирает
 XRE_SHOT_SCENE=res://demo/blueprint_room.tscn XRE_SHOT_HOST=Station3 godot --path . --editor --xr-mode off --log-file logs/shots.log res://demo/blueprint_room.tscn -- --xre-shot-blueprint-vr  # снимки графа другой сцены и объекта: XRE_SHOT_SCENE открывает сцену явно (редактор мог открыть прежнюю), XRE_SHOT_HOST — объект
 XRE_SHOT_FEATURES=exec_arrows=chevrons,tag_drawing=per_graph XRE_SHOT_ONLY=riser godot --path . --editor --xr-mode off --log-file logs/shots.log res://benchmarks/play_check.tscn -- --xre-shot-blueprint-vr  # настройки только на этот запуск, без сохранения (D-195); Chevrons вместо бегущих стрелок — снимки двух запусков сравнимы по пикселям
-XRE_SHOT_ONLY=stats godot --path . --editor --xr-mode off --log-file logs/shots.log res://benchmarks/play_check.tscn -- --xre-shot-blueprint-vr  # только часть снимков: pins, probe, keyboard, collections, functions, stats
+XRE_SHOT_ONLY=stats godot --path . --editor --xr-mode off --log-file logs/shots.log res://benchmarks/play_check.tscn -- --xre-shot-blueprint-vr  # только часть снимков: pins, probe, keyboard, collections, functions, stats, riser, connectors, stretch, feedback, presets, numbers (ввод чисел D-199 и вызовы отрисовки с ним; для счётчика как на шлеме — с `--rendering-method mobile`)
 ```
 
 - Известное на 2026-11-10: в `test_blueprint_render.gd` две проверки падают и без правок («flat panel remains upright…», «a sphere port is drawn in its type's color», D-168) — холст ставит себя по графу при `rebuild` и теряет заданный до неё `position`.

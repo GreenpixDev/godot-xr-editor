@@ -410,6 +410,19 @@ const AXIS_SCALE := &"axis_scale"
 const AUTO := &"auto"
 ## By the stick, up finer and down coarser, the value kept; nothing speeds on.
 const STICK := &"stick"
+## How a number is set (D-199): the number line held by the trigger, or an
+## input that stays open, its places turned as an alarm clock's are.
+const NUMBER_INPUT := &"number_input"
+## The number line (D-062…D-071): held by the trigger, a click types.
+const LINE := &"line"
+## A drum a place, a cylinder turned by the ray.
+const DRUMS := &"drums"
+## A drum a place drawn flat: a column of digits.
+const FLAT_DRUMS := &"flat_drums"
+## A clock face: its hand sets the place in the frame, then the frame goes on to the next.
+const CLOCK := &"clock"
+## Whether a place turned past 9 or 0 carries into the place above, as an odometer's (D-199).
+const NUMBER_CARRY := &"number_carry"
 ## Whether what a ray is on in the graph lights up (D-072) or is drawn over
 ## everything in its place (D-075, after D-073 brought it forward): a card with
 ## its ports, details, adapters and wires, or a variable's box with its wires.
@@ -951,6 +964,23 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"values": [GLOBE, PICKER],
 		"labels": ["3D", "2D"],
 		"hint": "2D: a color picker with the hex code. 3D: a globe of colors to turn and click, R, G, B typed. Both have a pipette.",
+	},
+	NUMBER_INPUT: {
+		"category": Category.EDITOR,
+		"group": &"values",
+		"title": "Number input",
+		"values": [LINE, DRUMS, FLAT_DRUMS, CLOCK],
+		"labels": ["Line", "Drums 3D", "Drums 2D", "Clock face"],
+		"hint": "Line: hold the trigger on a number and move the ray along its line; a click types it. Drums: a click opens a drum a place, turned by the ray ↑↓ or the stick; 3D cylinders or a flat column. Clock face: the hand sets the place in the frame, then the next. + − add or take off places; ✓ keeps, × puts back, ⌨ types. Also a vector's components and a 3D color's R G B.",
+	},
+	NUMBER_CARRY: {
+		"category": Category.EDITOR,
+		"group": &"values",
+		"requires": {NUMBER_INPUT: [DRUMS, FLAT_DRUMS, CLOCK]},
+		"title": "Carry",
+		"values": [OFF, ON],
+		"labels": ["Off", "On"],
+		"hint": "With Drums or Clock face. On: a place turned past 9 to 0 adds one to the place above, past 0 to 9 takes one, as an odometer. Off: each place turns by itself, as an alarm clock's.",
 	},
 	AXIS_SCALE: {
 		"category": Category.EDITOR,

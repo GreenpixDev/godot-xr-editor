@@ -169,10 +169,11 @@ const _OPEN_PETALS := 128
 const _OPEN_CHOICE := 256
 const _OPEN_WIRE := 512
 const _OPEN_TARGET := 1024
+const _OPEN_NUMBER := 2048
 const _OPEN_NAMES: Dictionary[int, String] = {
 	_OPEN_GRAPH: "Open graph", _OPEN_PARAMETERS: "Parameters", _OPEN_MENU: "Block menu", _OPEN_TOKENS: "Tokens",
 	_OPEN_VECTOR: "Vector", _OPEN_COLOR: "Color", _OPEN_KEYBOARD: "Keyboard", _OPEN_PETALS: "Members",
-	_OPEN_CHOICE: "Choice", _OPEN_WIRE: "Wire", _OPEN_TARGET: "Pick target",
+	_OPEN_CHOICE: "Choice", _OPEN_WIRE: "Wire", _OPEN_TARGET: "Pick target", _OPEN_NUMBER: "Number input",
 }
 
 class Pointer:
@@ -324,6 +325,11 @@ class Pointer:
 	## The trigger on the globe of colors (D-064): where on its plane it took
 	## it, its turn then, the hue and lightness there, and whether it turned since.
 	var globe_drag := false
+	## The trigger holds a drum or the clock's hand of the number input (D-199);
+	## stick steps not yet made, and whether this hand's stick is the input's.
+	var number_held := false
+	var number_stick := 0.0
+	var number_stick_claimed := false
 	var globe_start := Vector2.ZERO
 	var globe_turn := Vector2.ZERO
 	var globe_pick := Vector2.ZERO
@@ -543,6 +549,19 @@ var _token_field: LineEdit
 var _token_edit: Dictionary = {}
 ## The input around a token, as in the concept: a dial, a choice, a globe of colors (D-064), arrows (D-052).
 var _token_editor: XREBlueprintTokenEditor
+## The drums or the clock face of a number (D-199), apart from [member _token_editor]:
+## it stands for a Vector window's component while that window's arrows are open.
+var _number: XREBlueprintNumberInput
+## What the number input edits: [code]{"block", "key", "box"}[/code] for a
+## token or a box; [code]{"axis", "vector", "expression"}[/code] for a Vector
+## window's component, [code]{"channel", "color"}[/code] for a color's channel,
+## with what they were when it opened.
+var _number_edit: Dictionary = {}
+## What each hand's ray is on in the number input this frame, lit together in [method _process].
+## The number what the input edits shows now: the input's, once it turned.
+var _number_shown: Variant
+var _number_right := XREBlueprintNumberInput.NONE
+var _number_left := XREBlueprintNumberInput.NONE
 ## What covers an input in use becomes see-through (D-066): the scene's objects
 ## through it, the graph's through the canvas; the inputs as spheres, reused.
 var _fade := XREBlueprintFade.new()
@@ -782,6 +801,8 @@ func _init(document: XREDocument, rig: XRERig, icons: XREIcons, theme: Theme = n
 	_forms_home.add_child(_token_field)
 	_token_editor = XREBlueprintTokenEditor.new()
 	add_child(_token_editor)
+	_number = XREBlueprintNumberInput.new()
+	add_child(_number)
 	_focus_targets.resize(XREBlueprintFade.MOST)
 	_windows = [_keyboard]
 	for window: XREPanelSurface in _windows: window.add_corner_handles()
@@ -947,6 +968,7 @@ func _process_frame(delta: float) -> void:
 		canvas.face_user(head, delta, settled)
 		_face_usec += Time.get_ticks_usec() - facing_started
 	_delete_consumed = false
+	_keep_number_on_click_away()
 	_close_on_click_away()
 	for wire: TargetWire in _target_wires:
 		wire.hot = false
@@ -971,6 +993,16 @@ func _process_frame(delta: float) -> void:
 	_update_inspect(delta)
 	_update_buttons(delta)
 	if _token_editor.is_interactive(): _token_editor.light(_editor_right if not _editor_right.is_empty() else _editor_left)
+	if _number.is_open():
+		# Lit once a frame for both hands, as the value widget is; the token shows the number as it turns (D-199).
+		_number.hover(_number_right if _number_right != XREBlueprintNumberInput.NONE else _number_left)
+		_number.tick(delta)
+		var shown: Variant = _number.get_value()
+		if typeof(shown) != typeof(_number_shown) or shown != _number_shown:
+			_number_shown = shown
+			_preview_number()
+	_number_right = XREBlueprintNumberInput.NONE
+	_number_left = XREBlueprintNumberInput.NONE
 	_place_window_widgets()
 	_update_focus()
 	_update_fade()
@@ -1017,6 +1049,7 @@ func _open_inputs() -> int:
 	if _choice.is_open(): open |= _OPEN_CHOICE
 	if _pending_id >= 0 or _link_kind >= 0 or not _member_link.is_empty(): open |= _OPEN_WIRE
 	if _target_pick >= 0: open |= _OPEN_TARGET
+	if _number.is_open(): open |= _OPEN_NUMBER
 	return open
 
 
@@ -1075,6 +1108,7 @@ func _close_input(bit: int) -> bool:
 			if _menu_at_point and is_block_palette_shown(): close_block_palette()
 			cancel_connection()
 		_OPEN_TARGET: _target_pick = -1
+		_OPEN_NUMBER: _end_number(false)
 	return true
 
 
@@ -1089,6 +1123,8 @@ func _reopen_input(bit: int) -> Callable:
 		# A token's own keyboard; the keypad of a figure of the Vector or Color window goes with the window.
 		_OPEN_KEYBOARD: return _reopen_keyboard.bind(_token_edit.duplicate()) if _token_edit.size() == 4 and _token_edit.has("block") else Callable()
 		_OPEN_TARGET: return _reopen_target.bind(_target_pick)
+		# A token's own number input; a window's component's goes with the window.
+		_OPEN_NUMBER: return _reopen_number.bind(_number_edit.duplicate(), _number.get_start()) if _number_edit.has("key") else Callable()
 	return Callable()
 
 
@@ -1124,6 +1160,13 @@ func _reopen_keyboard(edit: Dictionary) -> bool:
 	if not _workspace.visible or _keyboard.is_shown() or not _token_exists(edit): return false
 	_open_token_keyboard(edit["block"], edit["key"], edit["box"], edit["value"])
 	return _keyboard.is_shown()
+
+
+## Opens the number input again for the token [param edit] was editing, at [param value], its value then.
+func _reopen_number(edit: Dictionary, value: Variant) -> bool:
+	if not _workspace.visible or _number.is_open() or not _token_exists(edit): return false
+	_open_number_token(edit["block"], edit["key"], edit["box"], value)
+	return _number.is_open()
 
 
 func _reopen_target(block: int) -> bool:
@@ -3350,6 +3393,9 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 	if pointer.globe_drag:
 		_update_globe(pointer)
 		return
+	if pointer.number_held:
+		_update_number_hold(pointer)
+		return
 	if pointer.fan != null:
 		_update_fan_press(pointer)
 		return
@@ -3434,7 +3480,9 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 			canvas.hover_actions(-1, false, false, hand == _rig.right_hand)
 			_start_hold(pointer, canvas, touched, _rig.hand_pose(hand, true).origin, true)
 			return
-	# The widget of a value is over everything: it takes the ray first (D-058).
+	# The widget of a value is over everything: it takes the ray first (D-058);
+	# the number input first of all, standing for a component before the arrows.
+	if _workspace.visible and _point_at_number(pointer, origin, direction, delta): return
 	if _workspace.visible and _point_at_editor(pointer, origin, direction): return
 	if _workspace.visible and hand == _pipette_hand:
 		var color_window := _color_window()
@@ -3986,6 +4034,10 @@ func _feature_changed(key: StringName) -> void:
 	if key == XREFeatureSettings.COLOR_INPUT:
 		# The next color opens in the other mode; one open now is put back.
 		if _editing_color(): _end_color(false)
+		return
+	if key in [XREFeatureSettings.NUMBER_INPUT, XREFeatureSettings.NUMBER_CARRY]:
+		# The next number opens the input chosen; one open now is put back.
+		_end_number(false)
 		return
 	if key in [XREFeatureSettings.FOCUS, XREFeatureSettings.DEFOCUS]:
 		canvas.set_focus_modes(_document.features.get_value(XREFeatureSettings.FOCUS), _document.features.get_value(XREFeatureSettings.DEFOCUS))
@@ -5066,7 +5118,7 @@ func _point_at_card(pointer: Pointer, origin: Vector3, direction: Vector3, hit: 
 			if wire.id == id: wire.lit = true
 	var token := kind in [XREBlueprintCanvas.TOKEN, XREBlueprintCanvas.SQUARE]
 	if token and canvas.token_value(id, key) != null and _token_editor.mode in [&"", XREBlueprintTokenEditor.HINT]:
-		_token_editor.show_hint(_token_pose(id, key, ""), XREBlueprintTokens.hint(_token_kind(id, key, canvas.token_value(id, key))) + "  ·  grip: move")
+		_token_editor.show_hint(_token_pose(id, key, ""), _token_hint(_token_kind(id, key, canvas.token_value(id, key))) + "  ·  grip: move")
 		_hint_frame = Engine.get_process_frames()
 	elif kind == XREBlueprintCanvas.MEMBER and not key.is_empty() and _token_editor.mode in [&"", XREBlueprintTokenEditor.HINT]:
 		var at := canvas.to_global(canvas.socket_position(id, XREBlueprintCanvas.MEMBER))
@@ -5438,6 +5490,10 @@ func _start_turn(pointer: Pointer, id: int, key: String, box: String, point: Vec
 	var value: Variant = canvas.token_value(id, key) if box.is_empty() else canvas.get_boxes().box_value(box)
 	if value == null: return
 	_token_editor.close()
+	# With drums or the clock face a click or a hold on a number opens them, and they stay open (D-199).
+	if _number_mode() != XREFeatureSettings.LINE and _token_kind(id if box.is_empty() else -1, key, value) == XREBlueprintTokens.NUMBER:
+		_open_number_token(id, key, box, value)
+		return
 	pointer.token_point = point
 	pointer.token_distance = pointer.hand.global_position.distance_to(point)
 	var pose := _token_pose(id, key, box)
@@ -5672,6 +5728,190 @@ func _open_token_keyboard(id: int, key: String, box: String, value: Variant) -> 
 		TYPE_VECTOR2: components = 2
 		TYPE_VECTOR3: components = 3
 	_show_keyboard(_token_field, _token_pose(id, key, box).origin, components)
+
+
+## The number input the Number input setting chose (D-199), or [constant XREFeatureSettings.LINE].
+func _number_mode() -> StringName:
+	return _document.features.get_value(XREFeatureSettings.NUMBER_INPUT)
+
+
+## The help over a token under the ray: with drums or the clock face a click on a number opens them (D-199).
+func _token_hint(kind: StringName) -> String:
+	if kind == XREBlueprintTokens.NUMBER and _number_mode() != XREFeatureSettings.LINE:
+		return "click: clock face" if _number_mode() == XREFeatureSettings.CLOCK else "click: drums"
+	return XREBlueprintTokens.hint(kind)
+
+
+## Opens the number input (D-199) for the number token of [param key] on block
+## [param id], or of the box of [param box]: [constant XREBlueprintTokenEditor.WIDGET_LEAD]
+## before the token toward the head, its plate over it, as the number line stands.
+func _open_number_token(id: int, key: String, box: String, value: Variant) -> void:
+	var pose := _token_pose(id, key, box)
+	var least := XREBlueprintTokens.minimum(blueprint.graph.find_node(id), key, value)
+	_open_number({"block": id, "key": key, "box": box}, Transform3D(pose.basis, pose.origin + pose.basis.z.normalized() * XREBlueprintTokenEditor.WIDGET_LEAD), value, least)
+
+
+## Opens the number input for [param edit] ([member _number_edit]) on
+## [param value], no lower than [param least] nor higher than [param most]
+## (NAN: no bound), at [param pose]: its plate over the origin or, [param hung],
+## its top there; one open now keeps its number first.
+func _open_number(edit: Dictionary, pose: Transform3D, value: Variant, least: float, hung: bool = false, most: float = NAN, most_integer: int = XREBlueprintNumberPlaces.MOST_INTEGER) -> void:
+	if _number.is_open(): _end_number(true)
+	_number_edit = edit
+	_number_shown = value
+	_number.open(pose, value, _number_mode(), least, _document.features.get_value(XREFeatureSettings.NUMBER_CARRY) == XREFeatureSettings.ON, most, most_integer)
+	if hung: _number.global_position -= pose.basis.y.normalized() * _number.get_top()
+	if _number_mode() == XREFeatureSettings.CLOCK: _message("Tap a place, then turn the hand or tap a digit. ✓ keeps, × puts back, ⌨ types.")
+	else: _message("Drag a drum up or down, tap a digit, or step it by the stick. ✓ keeps, × puts back, ⌨ types.")
+
+
+## Where the number input hangs for a figure of [param window] (D-199): its
+## top where the keypad's would be ([method _keypad_below]), square to the eyes;
+## by the token the window edits without the window.
+func _number_pose_on(window: XREPanelSurface) -> Transform3D:
+	if window == null: return _token_pose(_value_edit["block"], _value_edit["key"], _value_edit["box"])
+	var keypad := _keypad_below(window)
+	return Transform3D(keypad.basis, keypad.origin + keypad.basis.y.normalized() * _keyboard.size_m.y * 0.5)
+
+
+## Shows [param value] where [param edit] says ([member _number_edit]),
+## without keeping it: on the token or the box, in the Vector window's vector
+## — the other components as typed —, in the Color window's color.
+func _put_number(edit: Dictionary, value: Variant) -> void:
+	if edit.has("axis"):
+		if _value_edit.is_empty() or _token_editor.mode != XREBlueprintTokenEditor.ARROWS: return
+		var axis := int(edit["axis"])
+		var vector: Variant = edit["vector"]
+		_value_edit["value"] = vector
+		_value_edit["expression"] = edit["expression"]
+		if is_equal_approx(float(value), float(vector[axis])):
+			_preview_value_edit(vector, str(edit["expression"]))
+			return
+		vector[axis] = float(value)
+		_preview_value_edit(vector, _component_expression(axis, XREBlueprintTokens.plain(float(value))))
+		return
+	if edit.has("channel"):
+		if not _editing_color(): return
+		var color := edit["color"] as Color
+		var channel := int(edit["channel"])
+		if roundi(float(value)) != [color.r8, color.g8, color.b8][channel]: color[channel] = clampf(roundf(float(value)), 0.0, 255.0) / 255.0
+		_preview_color(color, true)
+		return
+	if str(edit["box"]).is_empty(): canvas.preview_token(int(edit["block"]), str(edit["key"]), value)
+	else: canvas.get_boxes().preview_value(str(edit["box"]), value)
+
+
+## The number input turned to another number: what it edits shows it (D-199).
+func _preview_number() -> void:
+	if _number_edit.is_empty(): return
+	var value: Variant = _number.get_value()
+	_put_number(_number_edit, value)
+	var name := str(_number_edit.get("box", ""))
+	if _number_edit.has("axis"): name = key_name(int(_number_edit["axis"]))
+	elif _number_edit.has("channel"): name = XREBlueprintColorPanel.CHANNELS[int(_number_edit["channel"])]
+	elif name.is_empty(): name = str(_number_edit["key"]).capitalize()
+	_message("%s: %s" % [name, XREBlueprintTokens.text(value, "")])
+
+
+## Ends the number input's edit (D-199): [param commit] keeps its number — a
+## token's or a box's as one edit, a component or a channel in its window, for
+## the window's Done to keep —; else what it edits shows the number it opened on.
+func _end_number(commit: bool) -> void:
+	for pointer: Pointer in _pointers:
+		pointer.number_held = false
+		pointer.number_stick = 0.0
+		if pointer.number_stick_claimed:
+			pointer.hand.unclaim_stick(self)
+			pointer.number_stick_claimed = false
+	var edit := _number_edit
+	_number_edit = {}
+	var value: Variant = _number.get_value()
+	var start: Variant = _number.get_start()
+	_number.close()
+	if edit.is_empty(): return
+	var changed: bool = typeof(value) != typeof(start) or value != start
+	if not commit or not changed:
+		_put_number(edit, start)
+		return
+	if edit.has("axis") or edit.has("channel"):
+		_put_number(edit, value)
+		return
+	if str(edit["box"]).is_empty(): _set_token(int(edit["block"]), str(edit["key"]), value, "Set Number")
+	else: _set_box(str(edit["box"]), value, "Set Number")
+
+
+## ⌨ on the number input: the keyboard or the keypad it stood for, on the number it shows.
+func _number_keys() -> void:
+	var edit := _number_edit
+	var value: Variant = _number.get_value()
+	_end_number(false)
+	if edit.has("axis"): _type_component(int(edit["axis"]), true)
+	elif edit.has("channel"): _type_channel(int(edit["channel"]), true)
+	elif not edit.is_empty(): _open_token_keyboard(int(edit["block"]), str(edit["key"]), str(edit["box"]), value)
+
+
+## A trigger pressed with the ray off the number input keeps its number (D-199),
+## as ✓ does, wherever the ray is — a card, a window, the scene —; the click
+## goes on to what it is on. Not the hand that holds the pipette.
+func _keep_number_on_click_away() -> void:
+	if not _number.is_open(): return
+	for hand: XREHand in [_rig.left_hand, _rig.right_hand]:
+		if not hand.trigger_pressed or not hand.get_has_tracking_data() or hand == _pipette_hand: continue
+		if _number.pick(hand.global_position, -hand.global_basis.z.normalized()) != XREBlueprintNumberInput.NONE: continue
+		_end_number(true)
+		return
+
+
+## The ray on the number input (D-199): it takes the ray and the stick, whose
+## ↑↓ steps the place under the ray; the trigger turns a drum or the hand,
+## adds or takes off a place, or keeps, puts back or types the number. Off it
+## the stick is let go.
+func _point_at_number(pointer: Pointer, origin: Vector3, direction: Vector3, delta: float) -> bool:
+	var hand := pointer.hand
+	var element := _number.pick(origin, direction) if _number.is_open() else XREBlueprintNumberInput.NONE
+	if element == XREBlueprintNumberInput.NONE:
+		if pointer.number_stick_claimed:
+			hand.unclaim_stick(self)
+			pointer.number_stick_claimed = false
+		pointer.number_stick = 0.0
+		return false
+	if hand == _rig.right_hand: _number_right = element
+	else: _number_left = element
+	_leave(pointer)
+	hand.claim(self)
+	hand.show_ray(_number.get_picked_distance(), true)
+	canvas.hover_actions(-1, false, false, hand == _rig.right_hand)
+	canvas.hover_socket(-1, -1, hand == _rig.right_hand)
+	if not pointer.number_stick_claimed:
+		hand.claim_stick(self)
+		pointer.number_stick_claimed = true
+	# The stick ↑↓ steps the place under the ray, about six a second at full tilt, up a larger digit.
+	pointer.number_stick += XREPanels._tilt(hand.get_vector2(&"primary").y) * 6.0 * delta
+	var steps := int(pointer.number_stick)
+	pointer.number_stick -= steps
+	_number.step(element, steps)
+	if not hand.trigger_pressed: return true
+	match _number.press(origin, direction):
+		XREBlueprintNumberInput.OK: _end_number(true)
+		XREBlueprintNumberInput.CANCEL: _end_number(false)
+		XREBlueprintNumberInput.KEYS: _number_keys()
+	if _number.get_held() >= 0: pointer.number_held = true
+	return true
+
+
+## The trigger held on a drum or on the clock's hand (D-199): it follows the ray; let go, it settles.
+func _update_number_hold(pointer: Pointer) -> void:
+	var hand := pointer.hand
+	var origin := hand.global_position
+	var direction := -hand.global_basis.z.normalized()
+	if not _number.is_open():
+		pointer.number_held = false
+		return
+	_number.drag(origin, direction)
+	if _number.pick(origin, direction) != XREBlueprintNumberInput.NONE: hand.show_ray(_number.get_picked_distance(), true)
+	if hand.trigger_held and hand.get_has_tracking_data(): return
+	_number.release(origin, direction)
+	pointer.number_held = false
 
 
 ## Text typed for a token, or the name of a new variable.
@@ -5961,6 +6201,7 @@ func _close_on_click_away() -> void:
 ## Whether the ray from [param origin] along [param direction] is on the input in use.
 func _on_input(origin: Vector3, direction: Vector3) -> bool:
 	if _keyboard.is_shown() and (_keyboard.intersect_ray(origin, direction, XREPanels.POINT_DISTANCE) >= 0 or _keyboard.intersect_handle(origin, direction, XREPanels.POINT_DISTANCE) >= 0): return true
+	if _number.is_open() and _number.pick(origin, direction) != XREBlueprintNumberInput.NONE: return true
 	if _token_editor.is_interactive() and not _token_editor.pick(origin, direction).is_empty(): return true
 	for window: XREPanelSurface in [_vector_window(), _color_window()]:
 		if window != null and (window.intersect_ray(origin, direction, XREPanels.POINT_DISTANCE) >= 0 or window.intersect_handle(origin, direction, XREPanels.POINT_DISTANCE) >= 0): return true
@@ -5974,6 +6215,8 @@ func _on_input(origin: Vector3, direction: Vector3) -> bool:
 ## and its globe, the keyboard (its draft lost), a member's petals with no
 ## wire waiting on them.
 func _close_inputs() -> void:
+	# The number input keeps its number on a click away (D-199), as its ✓ does.
+	if _number.is_open(): _end_number(true)
 	if _editing_color(): _end_color(false)
 	elif _token_editor.mode == XREBlueprintTokenEditor.ARROWS: _end_vector(false)
 	elif _token_editor.is_interactive():
@@ -5997,7 +6240,7 @@ func _close_inputs() -> void:
 func is_focused() -> bool:
 	if not _workspace.visible: return false
 	if _token_editor.mode in [XREBlueprintTokenEditor.DIAL, XREBlueprintTokenEditor.CHOICE, XREBlueprintTokenEditor.GLOBE, XREBlueprintTokenEditor.ARROWS]: return true
-	if _editing_color(): return true
+	if _editing_color() or _number.is_open(): return true
 	if _keyboard.is_shown() or _choice.is_open() or _wire_menu.is_open(): return true
 	return _petals.is_open() and (_petal_block >= 0 or _petal_dynamic)
 
@@ -6026,6 +6269,7 @@ func _update_focus() -> void:
 func _update_fade() -> void:
 	if not _focused: return
 	var count := _add_target(0, _token_editor.focus_sphere())
+	count = _add_target(count, _number.focus_sphere())
 	if _petal_block >= 0 or _petal_dynamic: count = _add_target(count, _petals.focus_sphere())
 	count = _add_target(count, _choice.focus_sphere())
 	count = _add_window(count, _keyboard)
@@ -6085,9 +6329,15 @@ func get_fade() -> XREBlueprintFade:
 
 ## The keypad for one component [param axis] of the vector in the Vector
 ## window (D-062), below the window: the rare exact value of one axis.
-func _type_component(axis: int) -> void:
+func _type_component(axis: int, keys: bool = false) -> void:
 	if _value_edit.is_empty() or _token_editor.mode != XREBlueprintTokenEditor.ARROWS: return
+	# Another component's number goes into the vector first, as a click away keeps it.
+	if _number.is_open(): _end_number(true)
 	var value: Variant = _value_edit["value"]
+	# With drums or the clock face they stand where the keypad would (D-199); ⌨ on them gives the keypad.
+	if not keys and _number_mode() != XREFeatureSettings.LINE:
+		_open_number({"axis": axis, "vector": value, "expression": str(_value_edit.get("expression", ""))}, _number_pose_on(_vector_window()), float(value[axis]), NAN, true)
+		return
 	_token_edit = {"block": _value_edit["block"], "key": _value_edit["key"], "box": _value_edit["box"], "value": value, "axis": axis}
 	var typed := XREBlueprintTokens.component_expression(str(_value_edit.get("expression", "")), axis)
 	_token_field.text = typed if not typed.is_empty() else XREBlueprintTokens.text(float(value[axis]), "")
@@ -6163,6 +6413,8 @@ func _preview_value_edit(value: Variant, expression: String) -> void:
 ## Ends the Vector window's edit (D-063): Done keeps the vector as one edit,
 ## the ×, a click away or the window closing put it back as it was.
 func _end_vector(commit: bool) -> void:
+	# A component on the drums goes into the vector first when Done keeps it, and back with ×.
+	if _number_edit.has("axis"): _end_number(commit)
 	if _value_edit.is_empty() or _token_editor.mode != XREBlueprintTokenEditor.ARROWS:
 		if _token_editor.mode == XREBlueprintTokenEditor.ARROWS: _token_editor.close()
 		_dismiss_window(XREBlueprintVectorTab, true)
@@ -6261,6 +6513,7 @@ func _saturate(saturation: float) -> void:
 ## keeps the color as one edit; the ×, a click away or the window closing put
 ## it back as it was.
 func _end_color(commit: bool) -> void:
+	if _number_edit.has("channel"): _end_number(commit)
 	_set_pipette(false)
 	if not _editing_color():
 		if _token_editor.mode == XREBlueprintTokenEditor.GLOBE: _token_editor.close()
@@ -6288,9 +6541,14 @@ func _end_color(commit: bool) -> void:
 
 
 ## The keypad for channel [param channel] (0 for R) of the color, 0 to 255, low on the Color window (D-067).
-func _type_channel(channel: int) -> void:
+func _type_channel(channel: int, keys: bool = false) -> void:
 	if not _editing_color(): return
+	if _number.is_open(): _end_number(true)
 	var color := _value_edit["value"] as Color
+	# Three integer places, no sign, 255 at most (D-199).
+	if not keys and _number_mode() != XREFeatureSettings.LINE:
+		_open_number({"channel": channel, "color": color}, _number_pose_on(_color_window()), [color.r8, color.g8, color.b8][channel], 0.0, true, 255.0, 3)
+		return
 	_token_edit = {"channel": channel}
 	_token_field.text = str([color.r8, color.g8, color.b8][channel])
 	_show_keyboard(_token_field, _keypad_at(_color_window()), 1)
