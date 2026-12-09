@@ -117,7 +117,13 @@ func _test_seed() -> void:
 	_check(riser[s.GRAPH_SPACE] == s.RISER and cards[s.GRAPH_SPACE] == s.CARDS, "3D is Graph space Riser, Cards is Cards")
 	_check(riser[s.NODE_STYLE] == s.CLASSIC and cards[s.NODE_STYLE] == s.CLASSIC, "both are the settings as they were")
 	_check(riser.size() == s.DEFINITIONS.size(), "a preset has a value for every setting")
+	# D-197: 3D has Focus Front, Defocus Off and Hover outline On; Cards keeps them as they were.
+	_check(riser[s.FOCUS] == s.FRONT and riser[s.DEFOCUS] == s.OFF and riser[s.HOVER_OUTLINE] == s.ON,
+			"3D is Focus Front, Defocus Off, Hover outline On")
+	_check(cards[s.FOCUS] == features.get_value(s.FOCUS) and cards[s.DEFOCUS] == features.get_value(s.DEFOCUS)
+			and cards[s.HOVER_OUTLINE] == features.get_value(s.HOVER_OUTLINE), "Cards keeps focus as the settings were")
 	features.set_value(s.GRAPH_SPACE, s.RISER)
+	for key: StringName in XREFeaturePresets.SEED_3D_VALUES: features.set_value(key, XREFeaturePresets.SEED_3D_VALUES[key])
 	_check(presets.current_name(features) == "3D", "the settings of a preset are in use as it")
 	features.set_value(s.NODE_STYLE, s.ARCHETYPES)
 	_check(presets.current_name(features).is_empty(), "one changed, none is in use")

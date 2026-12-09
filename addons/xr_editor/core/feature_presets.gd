@@ -16,9 +16,16 @@ signal changed
 const MAX_NAME := 24
 const _SECTION := "preset_%d"
 const _NAME := "name"
-## The presets a new file starts with: "3D" is the settings as they are with Graph space Riser, "Cards" with Cards.
+## The presets a new file starts with: "3D" is the settings as they are with Graph space Riser and
+## [constant SEED_3D_VALUES], "Cards" with Cards.
 const SEED_3D := "3D"
 const SEED_CARDS := "Cards"
+## What "3D" has over the settings as they are: Focus Front, Defocus Off, Hover outline On (D-197).
+const SEED_3D_VALUES: Dictionary[StringName, StringName] = {
+	XREFeatureSettings.FOCUS: XREFeatureSettings.FRONT,
+	XREFeatureSettings.DEFOCUS: XREFeatureSettings.OFF,
+	XREFeatureSettings.HOVER_OUTLINE: XREFeatureSettings.ON,
+}
 
 ## File the presets persist in, or empty to keep them in memory.
 var path := ""
@@ -145,14 +152,17 @@ func remove(name: String) -> bool:
 
 
 ## Makes "3D" and "Cards" from [param features] as they are now when this is a new file: the same values,
-## Graph space Riser and Graph space Cards. Once: a seed the author took away does not come back.
+## Graph space Riser with [constant SEED_3D_VALUES] and Graph space Cards. Once: a seed the author took
+## away does not come back.
 func seed(features: XREFeatureSettings) -> void:
 	if not fresh:
 		return
 	fresh = false
 	var now := snapshot(features)
-	now[XREFeatureSettings.GRAPH_SPACE] = XREFeatureSettings.RISER
-	save(SEED_3D, now)
+	var riser := now.duplicate()
+	riser[XREFeatureSettings.GRAPH_SPACE] = XREFeatureSettings.RISER
+	riser.merge(SEED_3D_VALUES, true)
+	save(SEED_3D, riser)
 	now[XREFeatureSettings.GRAPH_SPACE] = XREFeatureSettings.CARDS
 	save(SEED_CARDS, now)
 
