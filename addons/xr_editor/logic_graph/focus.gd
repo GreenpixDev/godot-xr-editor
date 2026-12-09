@@ -159,20 +159,22 @@ static func _unit_box() -> BoxMesh:
 
 
 ## Writes the farthest depth wherever anything stands before it, and no colour: passing only where it is
-## farther than what is there, with the vertices put on the far plane.
+## farther than what is there, with the vertices put on the far plane. Its alpha is a uniform's, zero:
+## written as the constant 0.0 it hung Quest 2's GPU (Adreno 650, Mobile renderer) at its first draw (D-196).
 static func _cover_material() -> ShaderMaterial:
 	if _cover_look != null: return _cover_look
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
 render_mode unshaded, depth_test_inverted, depth_draw_always, cull_front, shadows_disabled, fog_disabled;
+uniform float seen = 0.0;
 void vertex() {
 	vec4 clip = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	POSITION = vec4(clip.xy, 0.0, clip.w);
 }
 void fragment() {
 	ALBEDO = vec3(0.0);
-	ALPHA = 0.0;
+	ALPHA = seen;
 }
 """
 	_cover_look = ShaderMaterial.new()

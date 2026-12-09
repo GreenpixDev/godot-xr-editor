@@ -1575,6 +1575,14 @@ func _test_front(doc: XREBlueprintDocument) -> void:
 		if (label as Label3D).no_depth_test and (label as Label3D).sorting_offset > card.mesh.sorting_offset: over += 1
 	_check(not texts.is_empty() and over == texts.size(), "Front: its text lies over its parts: %d of %d" % [over, texts.size()])
 	if cover == null: return
+	# D-196: ALPHA written as a constant hung Quest 2's GPU at the cover's first draw; a uniform's zero doesn't.
+	var look := cover.material_override as ShaderMaterial
+	var code := look.shader.code if look != null and look.shader != null else ""
+	var constant := RegEx.create_from_string("ALPHA\\s*=\\s*[-+]?[0-9.]+\\s*;").search(code)
+	var seen: Variant = look.get_shader_parameter(&"seen") if look != null else null
+	_check(code.contains("uniform float seen = 0.0;") and code.contains("ALPHA = seen;") and constant == null
+			and (seen == null or (seen is float and is_zero_approx(seen as float))),
+			"Front: the cover's alpha is a uniform's zero, not a constant")
 	var covered := cover.transform * AABB(Vector3.ONE * -0.5, Vector3.ONE)
 	_check(covered.encloses(card.mesh.transform * card.mesh.get_aabb()), "Front: the cover holds the body: %s" % covered)
 	_canvas.preview_widen(id, Vector2(0.05, 0.0), card.node.global_position)

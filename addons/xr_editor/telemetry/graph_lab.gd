@@ -111,6 +111,19 @@ const STEPS_FLAG := "--xre-graph-lab-steps="
 ## User argument, repeated for more settings, as [code]--xre-lab-feature=editor_window=live[/code]: a setting's value
 ## for this run only, neither saved nor in the history (D-164).
 const FEATURE_FLAG := "--xre-lab-feature="
+## Steps with [code]front[/code] in their name put the graph's solid nodes (Graph space Riser) in focus as a ray going
+## over them does, with no hands, and log that it took (D-196): [code]front[/code] as it is with Focus on Front,
+## [code]front_bare[/code] without the nodes' depth covers, [code]front_cover[/code] the cover alone with the node as it
+## is, [code]front_cover_[/code] and a word of [constant COVER_VARIANTS] the cover alone with its shader so changed. For
+## the first half of the step the focus goes on to the next node every [constant FRONT_HOP_SEC], then stays on one.
+const FRONT_HOP_SEC := 0.4
+## How a step's cover shader differs from the cover's: pairs of text to find and to put in its place, in turn.
+const COVER_VARIANTS: Dictionary[String, Array] = {
+	# The cover as it was before D-196, its alpha the constant 0.0: it hangs Quest 2's GPU at its first draw.
+	"constant": ["ALPHA = seen;", "ALPHA = 0.0;"],
+	# Not the cover's shader at all: an opaque red box (see [method _cover_variant]).
+	"opaque": [],
+}
 
 const _LOG_PREFIX := "XR Editor: "
 
@@ -166,6 +179,12 @@ var _shot_taken := false
 var _away := false
 var _busy_frame := -2
 var _xr: OpenXRInterface
+var _front_step := ""
+var _front_cards: Array[XREBlueprintCanvas.Card] = []
+var _front_at := -1
+var _front_hop := 0.0
+var _front_hops := 0
+var _cover_variants: Dictionary[String, Material] = {}
 
 
 func _init(service: XREBlueprints, document: XREDocument) -> void:
@@ -383,6 +402,9 @@ func _process(delta: float) -> void:
 		OS.create_instance(game_args(user_args.has(COMPAT_FLAG), false))
 		return
 	_measure()
+	if not _front_step.is_empty() and _left > _step_sec * 0.5 and _front_cards.size() > 1:
+		_front_hop -= delta
+		if _front_hop <= 0.0: _hop_front()
 	_report_left -= delta
 	if _report_left <= 0.0 and _started:
 		_report()
@@ -505,6 +527,7 @@ func _report() -> void:
 	var manipulator := (_service.get("_rig") as Node).find_child("XREManipulator", false, false) as XREManipulator
 	# D-158: the panels' routing and the manipulator are outside the graph scripts, and the routing holds a frame's first facing while a hand is free.
 	print(_LOG_PREFIX, "graph lab: graph scripts %.2f ms per frame, of them facing the head %.2f ms; ray routing %.2f ms; manipulator %.2f ms." % [times.x, times.y, times.z, manipulator.take_process_time() if manipulator != null else 0.0])
+	_report_front()
 	_report_frames()
 
 
@@ -615,6 +638,7 @@ func _apply(step: String) -> void:
 	elif step.contains("big4"): _show(enlarged(_service.blueprint.graph, 4), true)
 	elif _enlarged: _show(_service.blueprint.graph, false)
 	_frame_view()
+	if step.contains("front"): _start_front(step)
 	if step.contains("service_off"):
 		_service.set_process(false)
 		_stopped.append(_service)
@@ -815,7 +839,119 @@ func _view_back() -> Vector3:
 	return back.normalized() if back.length_squared() > 0.0001 else Vector3.BACK
 
 
+## Starts a step with [code]front[/code] (see [constant FRONT_HOP_SEC]) on the graph's solid nodes.
+func _start_front(step: String) -> void:
+	_front_step = step
+	_front_cards.clear()
+	for card: XREBlueprintCanvas.Card in _service.canvas.get("_cards") as Array:
+		if card.riser != null and card.node.has_meta(XREBlueprintFocus.SOLID): _front_cards.append(card)
+	_front_at = -1
+	_front_hops = 0
+	print(_LOG_PREFIX, "graph lab: %s on %d solid node(s), focus %s." % [step, _front_cards.size(), _document.features.get_value(XREFeatureSettings.FOCUS)])
+	_hop_front()
+
+
+## Moves what a step with [code]front[/code] does on to the next solid node.
+func _hop_front() -> void:
+	_front_hop = FRONT_HOP_SEC
+	if _front_cards.is_empty(): return
+	var cover_only := _front_step.contains("cover")
+	if cover_only and _front_at >= 0: _hide_cover(_front_cards[_front_at])
+	_front_at = (_front_at + 1) % _front_cards.size()
+	_front_hops += 1
+	var card := _front_cards[_front_at]
+	if not is_instance_valid(card.node): return
+	if not cover_only:
+		# As a ray on the node: the service keeps the focus while its hold lasts, and no hand points anywhere.
+		_service.canvas.set_focus(Vector3i(card.id, -1, -1))
+		_service.set("_focus_hold", 1.0e9)
+		if _front_step.contains("bare"):
+			var bare := card.node.get_node_or_null(NodePath(XREBlueprintFocus.COVER)) as MeshInstance3D
+			if bare != null: bare.visible = false
+		return
+	XREBlueprintFocus._cover(card.node, true)
+	var cover := card.node.get_node_or_null(NodePath(XREBlueprintFocus.COVER)) as MeshInstance3D
+	var variant := _front_step.get_slice("front_cover_", 1)
+	if cover != null and COVER_VARIANTS.has(variant): cover.material_override = _cover_variant(cover.material_override as ShaderMaterial, variant)
+	if cover != null:
+		var head := (_service.get("_rig") as XRERig).camera.global_position
+		print(_LOG_PREFIX, "graph lab: cover on block %d: %s at %s, %.2f m from the head, %s." % [card.id, cover.global_basis.get_scale(),
+			cover.global_position, cover.global_position.distance_to(head), cover.material_override.resource_name])
+
+
+func _hide_cover(card: XREBlueprintCanvas.Card) -> void:
+	if not is_instance_valid(card.node): return
+	var cover := card.node.get_node_or_null(NodePath(XREBlueprintFocus.COVER)) as MeshInstance3D
+	if cover == null: return
+	if cover.material_override != null and cover.material_override.has_meta(&"cover"): cover.material_override = cover.material_override.get_meta(&"cover") as Material
+	XREBlueprintFocus._cover(card.node, false)
+
+
+## The cover's material [param cover] changed as [constant COVER_VARIANTS] has [param variant]: made once.
+func _cover_variant(cover: ShaderMaterial, variant: String) -> Material:
+	if cover == null: return null
+	if _cover_variants.has(variant): return _cover_variants[variant]
+	if variant == "opaque":
+		var red := StandardMaterial3D.new()
+		red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		red.albedo_color = Color.RED
+		red.resource_name = variant
+		red.set_meta(&"cover", cover)
+		_cover_variants[variant] = red
+		return red
+	var code := cover.shader.code
+	var changes: Array = COVER_VARIANTS[variant]
+	for index: int in range(0, changes.size(), 2):
+		if not code.contains(changes[index] as String): push_error(_LOG_PREFIX + "graph lab: cover %s: no '%s' in its shader." % [variant, changes[index]])
+		code = code.replace(changes[index] as String, changes[index + 1] as String)
+	var shader := Shader.new()
+	shader.code = code
+	var material := cover.duplicate() as ShaderMaterial
+	material.shader = shader
+	material.set_meta(&"cover", cover)
+	material.resource_name = variant
+	_cover_variants[variant] = material
+	print(_LOG_PREFIX, "graph lab: cover %s: %s" % [variant, code.replace("\n", " ").replace("\t", "")])
+	return material
+
+
+## Logs how the node a step with [code]front[/code] is on is drawn now: proof that the step does what it says.
+func _report_front() -> void:
+	if _front_step.is_empty() or _front_at < 0: return
+	var card := _front_cards[_front_at]
+	if not is_instance_valid(card.node): return
+	var cover := card.node.get_node_or_null(NodePath(XREBlueprintFocus.COVER)) as MeshInstance3D
+	var raised := 0
+	var parts := 0
+	var stack: Array[Node] = [card.node]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		stack.append_array(node.get_children())
+		var geometry := node as GeometryInstance3D
+		if geometry == null or geometry == cover or not geometry.visible: continue
+		parts += 1
+		if geometry.material_override != null and geometry.material_override.render_priority == Material.RENDER_PRIORITY_MAX: raised += 1
+	var shader := cover.material_override as ShaderMaterial if cover != null else null
+	print(_LOG_PREFIX, "graph lab: front on block %d after %d hop(s): look %d, focus %s, cover %s, %d of %d shown part(s) at the top priority." % [
+		card.id, _front_hops, card.look.x, _service.canvas.get("_focus_cards"),
+		"none" if cover == null else "shown %s, size %s, inverted %s" % [cover.visible, cover.transform.basis.get_scale(),
+			shader != null and shader.shader.code.contains("depth_test_inverted")],
+		raised, parts])
+
+
+## Ends a step with [code]front[/code]: nothing is in focus, no cover is shown.
+func _end_front() -> void:
+	if _front_step.is_empty(): return
+	_front_step = ""
+	_service.set("_focus_hold", 0.0)
+	_service.canvas.set_focus(Vector3i(-1, -1, -1))
+	for card: XREBlueprintCanvas.Card in _front_cards: _hide_cover(card)
+	_front_cards.clear()
+	_front_at = -1
+
+
 func _restore() -> void:
+	_end_front()
 	for rid: RID in _scene_rids:
 		RenderingServer.free_rid(rid)
 	_scene_rids.clear()
