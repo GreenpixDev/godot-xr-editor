@@ -122,6 +122,13 @@ func _test_seed() -> void:
 			"3D is Focus Front, Defocus Off, Hover outline On")
 	_check(cards[s.FOCUS] == features.get_value(s.FOCUS) and cards[s.DEFOCUS] == features.get_value(s.DEFOCUS)
 			and cards[s.HOVER_OUTLINE] == features.get_value(s.HOVER_OUTLINE), "Cards keeps focus as the settings were")
+	# D-200: 3D also has the author's headset choices; Cards keeps them as they were.
+	_check(riser[s.RISER_PORTS] == s.CONNECTORS and riser[s.PORT_VALUE] == s.TAGS_ONLY and riser[s.TURN_GRID] == s.GRID_45
+			and riser[s.NAME_TIP] == s.AT_RAY and riser[s.NUMBER_INPUT] == s.DRUMS,
+			"3D is Riser ports Connectors, Port value Tags only, Turn grid 45°, Name tip At ray, Number input Drums 3D")
+	for key: StringName in [s.RISER_PORTS, s.PORT_VALUE, s.TURN_GRID, s.NAME_TIP, s.NUMBER_INPUT]:
+		_check(cards[key] == features.get_value(key), "Cards keeps %s as the settings were" % key)
+	_check(riser[s.ANTIALIASING] == features.get_value(s.ANTIALIASING), "3D keeps antialiasing as the settings were")
 	features.set_value(s.GRAPH_SPACE, s.RISER)
 	for key: StringName in XREFeaturePresets.SEED_3D_VALUES: features.set_value(key, XREFeaturePresets.SEED_3D_VALUES[key])
 	_check(presets.current_name(features) == "3D", "the settings of a preset are in use as it")

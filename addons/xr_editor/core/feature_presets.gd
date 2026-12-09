@@ -20,11 +20,17 @@ const _NAME := "name"
 ## [constant SEED_3D_VALUES], "Cards" with Cards.
 const SEED_3D := "3D"
 const SEED_CARDS := "Cards"
-## What "3D" has over the settings as they are: Focus Front, Defocus Off, Hover outline On (D-197).
+## What "3D" has over the settings as they are: Focus Front, Defocus Off, Hover outline On (D-197); Riser ports
+## Connectors, Port value Tags only, Turn grid 45°, Name tip At ray, Number input Drums 3D (D-200).
 const SEED_3D_VALUES: Dictionary[StringName, StringName] = {
 	XREFeatureSettings.FOCUS: XREFeatureSettings.FRONT,
 	XREFeatureSettings.DEFOCUS: XREFeatureSettings.OFF,
 	XREFeatureSettings.HOVER_OUTLINE: XREFeatureSettings.ON,
+	XREFeatureSettings.RISER_PORTS: XREFeatureSettings.CONNECTORS,
+	XREFeatureSettings.PORT_VALUE: XREFeatureSettings.TAGS_ONLY,
+	XREFeatureSettings.TURN_GRID: XREFeatureSettings.GRID_45,
+	XREFeatureSettings.NAME_TIP: XREFeatureSettings.AT_RAY,
+	XREFeatureSettings.NUMBER_INPUT: XREFeatureSettings.DRUMS,
 }
 
 ## File the presets persist in, or empty to keep them in memory.
