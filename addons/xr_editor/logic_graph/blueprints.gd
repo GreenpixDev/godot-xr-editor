@@ -82,6 +82,9 @@ const INSPECT_REACH := 0.16
 const INSPECT_FLY := 0.15
 ## Node inspect: how far the ray off a variable's box turns, with the trigger held, before it draws a wire.
 const BOX_DRAG_ANGLE := PI / 90.0
+## How far along the ray a wire's free end is, in meters, while the ray is on nothing and the hand's wire
+## has no reach of its own ([member Pointer.wire_reach], D-201): a wire from a petal, one begun off the ray.
+const FREE_WIRE_REACH := 0.8
 ## Riser's variants the canvas makes its nodes by ([method _set_riser_modes]).
 const RISER_SETTINGS: Array[StringName] = [XREFeatureSettings.BELT_PORTS, XREFeatureSettings.PIPE_ROUTE, XREFeatureSettings.RISER_LAYOUT,
 		XREFeatureSettings.NODE_NAMES, XREFeatureSettings.PURE_SHAPE, XREFeatureSettings.RISER_PORTS, XREFeatureSettings.PORT_VALUE, XREFeatureSettings.PARTS_BEHIND,
@@ -235,6 +238,9 @@ class Pointer:
 	## The trigger that began this hand's wire is still held (Wire draw Hold,
 	## D-135): let go, it ends the wire where the ray is, as a click there would.
 	var wire_drag := false
+	## How far along the ray this hand's wire ends while the ray is on nothing (D-201): as far as the ray
+	## went where the wire began, whatever it has been over since; -1 with no wire.
+	var wire_reach := -1.0
 	## A brush stroke over the cards (D-124): whether one is swept, whether it
 	## replaces the selection, the block it began on when it adds (the trigger
 	## added it or took it out already), and the blocks it crossed.
@@ -987,6 +993,9 @@ func _process_frame(delta: float) -> void:
 			hand.trigger_pressed = false
 			_settle_released_wire(hand)
 		elif hand.trigger_pressed and not had_wire and has_wire(hand) and _draws_by_hold(): pointer.wire_drag = true
+		# A wire's free end starts as far as the ray went on what the wire came out of (D-201).
+		if not has_wire(hand): pointer.wire_reach = -1.0
+		elif not had_wire and pointer.wire_reach < 0.0 and hand.is_ray_shown(): pointer.wire_reach = hand.get_ray_origin().distance_to(hand.get_ray_end())
 		_keyboard.poll_trigger(pointer.hand, pointer.surface == _keyboard and _keyboard.is_shown())
 		# A ray off the wires this frame lets go of the knot it lit (D-081).
 		if pointer.wire_frame != Engine.get_process_frames(): canvas.hover_bend(-1, -1, Vector3.ZERO, pointer.hand == _rig.right_hand)
@@ -3309,6 +3318,8 @@ func _update_box_press(pointer: Pointer) -> void:
 		_start_box_link(pointer, variable)
 		# Let go, it ends the wire where the ray is, whatever Wire draw is.
 		pointer.wire_drag = true
+		# The ray is off the box already: the wire's free end is as far as the box was pressed (D-201).
+		pointer.wire_reach = origin.distance_to(pointer.box_press_point)
 		_message("Let the trigger go on the input that reads it.")
 
 
@@ -3593,7 +3604,7 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 	if _workspace.visible and _point_at_link_wire(pointer, origin, direction, canvas_hit if canvas_hit >= 0 else 5.0, canvas_hit >= 0 and canvas.get_hit_wire() >= 0): return
 	if _workspace.visible:
 		var hit := canvas_hit
-		if _pending_hand == hand: _preview_connection(origin + direction * (hit if hit >= 0 else 0.8), canvas.get_hit_id() if hit >= 0 else -1, canvas.get_hit_port() if hit >= 0 else -1, canvas.get_hit_input())
+		if _pending_hand == hand: _preview_connection(origin + direction * (hit if hit >= 0 else _free_reach(pointer)), canvas.get_hit_id() if hit >= 0 else -1, canvas.get_hit_port() if hit >= 0 else -1, canvas.get_hit_input())
 		# With the menu of a wire let go open, a click on a card, a port, a box or a
 		# wire lets the wire go with the menu, and does nothing else (D-094).
 		if hit >= 0 and hand.trigger_pressed and has_wire(hand) and _dropped_menu_open():
@@ -3627,13 +3638,14 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 			hand.unclaim(self)
 			return
 		hand.claim(self)
-		hand.show_ray(0.8, false)
-		_show_box_link(canvas.to_local(origin + direction * 0.8))
+		var box_reach := _free_reach(pointer)
+		hand.show_ray(box_reach, false)
+		_show_box_link(canvas.to_local(origin + direction * box_reach))
 		if hand.trigger_pressed:
 			# From a box, a click in empty space opens the block menu for its value
 			# (D-063), as a port's wire does; a second click there takes the wire back.
 			if not _link_box.is_empty() and not _dropped_menu_open():
-				_open_menu_for_box(canvas.to_local(origin + direction * 0.8))
+				_open_menu_for_box(canvas.to_local(origin + direction * box_reach))
 				return
 			if _dropped_menu_open(): _cancel_dropped_wire()
 			else: cancel_connection()
@@ -3648,13 +3660,14 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 			hand.unclaim(self)
 			return
 		hand.claim(self)
-		hand.show_ray(0.8, false)
+		var reach := _free_reach(pointer)
+		hand.show_ray(reach, false)
 		# Let go in empty space, the wire opens the block menu for its pin (D-051);
 		# its own port or × of the menu takes it back, and so does a second click
 		# in empty space while that menu is open (D-058).
 		if hand.trigger_pressed:
 			if _dropped_menu_open(): _cancel_dropped_wire()
-			else: _open_menu_for_wire(canvas.to_local(origin + direction * 0.8))
+			else: _open_menu_for_wire(canvas.to_local(origin + direction * reach))
 		return
 	if _target_pick >= 0:
 		if not blueprint.scene_context_active():
@@ -3698,6 +3711,12 @@ func _update_pointer(pointer: Pointer, delta: float) -> void:
 	if pointer.swallow and hand.is_free_for(self):
 		hand.claim(self)
 		hand.show_ray(0.8, false)
+
+
+## How far along its ray [param pointer]'s wire ends while the ray is on nothing (D-201): no farther than
+## what it came out of, so that the hand need not be drawn back to bring the end level with its node.
+func _free_reach(pointer: Pointer) -> float:
+	return pointer.wire_reach if pointer.wire_reach >= 0.0 else FREE_WIRE_REACH
 
 
 func _preview_connection(point: Vector3, end_id: int = -1, end_port: int = -1, end_input: bool = false) -> void:
@@ -7579,8 +7598,8 @@ func _update_selection_fan() -> void:
 ## property first asks Get, Set or Tween.
 func _update_member_link(hand: XREHand, origin: Vector3, direction: Vector3) -> void:
 	hand.claim(self)
-	hand.show_ray(0.8, false)
-	var point := origin + direction * 0.8
+	hand.show_ray(FREE_WIRE_REACH, false)
+	var point := origin + direction * FREE_WIRE_REACH
 	canvas.show_link(canvas.to_local(_member_link["anchor_global"]), canvas.to_local(point))
 	if not hand.trigger_pressed: return
 	_choice_point = canvas.to_local(point)
