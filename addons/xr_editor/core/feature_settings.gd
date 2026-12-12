@@ -55,9 +55,8 @@ const ROW := &"row"
 const TREE := &"tree"
 
 ## How the VR view smooths its edges (D-134): multisampling of the headset's
-## view and of the simulator's window. Auto, as before: 4× on a standalone
-## headset, whose tiled GPU resolves it on chip, and in the simulator; none on
-## a PC headset. Off, 2×, 4× or 8× everywhere: more samples cost GPU time.
+## view and of the simulator's window. Auto is 4× everywhere, a PC headset
+## included (D-202). Off, 2×, 4× or 8×: more samples cost GPU time.
 ## D-153 adds the engine's other ways, as [method XRESession.apply_antialiasing]
 ## sets them: FXAA, SMAA, TAA, supersampling and 16 samples a pixel, as MSAA 4×
 ## with SSAA 2×, since the engine's and the GPU's MSAA ends at 8×.
@@ -1123,7 +1122,7 @@ const DEFINITIONS: Dictionary[StringName, Dictionary] = {
 		"title": "Antialiasing",
 		"values": [AUTO, OFF, MSAA_2X, MSAA_4X, MSAA_8X, MSAA_4X_SSAA_2X, FXAA, SMAA, TAA, SSAA_1_5X, SSAA_2X],
 		"labels": ["Auto", "Off", "MSAA 2×", "MSAA 4×", "MSAA 8×", "16× (MSAA 4× + SSAA 2×)", "FXAA", "SMAA", "TAA", "SSAA 1.5×", "SSAA 2×"],
-		"hint": "Smooths edges in the VR view. Auto: MSAA 4× on a standalone headset and in the window, off on a PC headset. SSAA also smooths text and costs the most. FXAA blurs. SMAA and TAA act only in the window: in a headset, SMAA is FXAA and TAA is MSAA 4×.",
+		"hint": "Smooths edges in the VR view. Auto: MSAA 4×. SSAA also smooths text and costs the most. FXAA blurs. SMAA and TAA act only in the window: in a headset, SMAA is FXAA and TAA is MSAA 4×.",
 	},
 	EDITOR_WINDOW: {
 		"category": Category.GRAPHICS,

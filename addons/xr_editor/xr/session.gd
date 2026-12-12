@@ -30,10 +30,9 @@ const STANDALONE_REFRESH_RATE := 72.0
 ## dynamic: the runtime lowers it while the GPU keeps up. A light costs the
 ## mobile renderer 3.5–4 ms of GPU time per frame there (D-018).
 const STANDALONE_FOVEATION_LEVEL := 3
-## Multisampling of the VR view on a standalone headset and in the simulator
-## while Antialiasing is Auto (D-134). The tiled mobile GPU resolves it on
-## chip; without it every edge of cards, wires and ports crawls.
-const STANDALONE_MSAA := Viewport.MSAA_4X
+## Multisampling of the VR view while Antialiasing is Auto (D-134, D-202):
+## without it every edge of cards, wires and ports crawls.
+const AUTO_MSAA := Viewport.MSAA_4X
 ## Seconds between status lines in the log.
 const STATUS_INTERVAL := 5.0
 ## A main loop step longer than this many display frames counts as late in the status line.
@@ -137,8 +136,8 @@ func _enter_tree() -> void:
 	if XREStandalone.is_standalone():
 		# Vulkan applies the runtime's foveation only to a viewport that asks for it.
 		_viewport.vrs_mode = Viewport.VRS_XR
-		_viewport.msaa_3d = STANDALONE_MSAA
-		_log("VR view MSAA %dx." % (1 << STANDALONE_MSAA))
+		_viewport.msaa_3d = AUTO_MSAA
+		_log("VR view MSAA %dx." % (1 << AUTO_MSAA))
 	_rig = XRERig.new()
 	_viewport.add_child(_rig)
 	add_child(_viewport)
@@ -226,7 +225,7 @@ func start_simulator() -> bool:
 		_log("no 3D editor viewport, no VR view without a headset.")
 		return false
 	_simulator = XRESimulator.new(editor_viewport.find_world_3d())
-	apply_antialiasing(_simulator.get_view(), _antialiasing, false, true)
+	apply_antialiasing(_simulator.get_view(), _antialiasing, true)
 	_simulator.closed.connect(simulator_closed.emit)
 	_rig = _simulator.rig
 	add_child(_simulator)
@@ -243,16 +242,16 @@ func start_simulator() -> bool:
 func set_antialiasing(value: StringName) -> void:
 	_antialiasing = value
 	if _viewport != null:
-		apply_antialiasing(_viewport, value, XREStandalone.is_standalone(), false)
+		apply_antialiasing(_viewport, value, false)
 		_log("VR view antialiasing %s: MSAA %dx, screen-space %d, TAA %s, scale %.1f." % [value, 1 << _viewport.msaa_3d,
 				_viewport.screen_space_aa, _viewport.use_taa, _viewport.scaling_3d_scale])
-	if _simulator != null: apply_antialiasing(_simulator.get_view(), value, false, true)
+	if _simulator != null: apply_antialiasing(_simulator.get_view(), value, true)
 
 
 ## Sets all that smooths [param view] for [param value] of
 ## [constant XREFeatureSettings.ANTIALIASING] (D-134, D-153).
-static func apply_antialiasing(view: Viewport, value: StringName, standalone: bool, simulated: bool) -> void:
-	view.msaa_3d = msaa_for(value, standalone, simulated)
+static func apply_antialiasing(view: Viewport, value: StringName, simulated: bool) -> void:
+	view.msaa_3d = msaa_for(value, simulated)
 	view.screen_space_aa = screen_space_aa_for(value, simulated)
 	view.use_taa = taa_for(value, simulated)
 	view.scaling_3d_scale = render_scale_for(value)
@@ -260,16 +259,15 @@ static func apply_antialiasing(view: Viewport, value: StringName, standalone: bo
 
 ## The multisampling of a VR view for [param value] of
 ## [constant XREFeatureSettings.ANTIALIASING] (D-134): Auto is
-## [constant STANDALONE_MSAA] on a [param standalone] headset and in the
-## [param simulated] view, none on a PC headset, as before. TAA in a headset is
-## [constant STANDALONE_MSAA] instead (D-153, [method taa_for]).
-static func msaa_for(value: StringName, standalone: bool, simulated: bool) -> Viewport.MSAA:
+## [constant AUTO_MSAA] everywhere (D-202). TAA in a headset, one not
+## [param simulated], is [constant AUTO_MSAA] instead (D-153, [method taa_for]).
+static func msaa_for(value: StringName, simulated: bool) -> Viewport.MSAA:
 	match value:
-		XREFeatureSettings.AUTO: return STANDALONE_MSAA if standalone or simulated else Viewport.MSAA_DISABLED
+		XREFeatureSettings.AUTO: return AUTO_MSAA
 		XREFeatureSettings.MSAA_2X: return Viewport.MSAA_2X
 		XREFeatureSettings.MSAA_4X, XREFeatureSettings.MSAA_4X_SSAA_2X: return Viewport.MSAA_4X
 		XREFeatureSettings.MSAA_8X: return Viewport.MSAA_8X
-		XREFeatureSettings.TAA: return Viewport.MSAA_DISABLED if simulated else STANDALONE_MSAA
+		XREFeatureSettings.TAA: return Viewport.MSAA_DISABLED if simulated else AUTO_MSAA
 	return Viewport.MSAA_DISABLED
 
 
